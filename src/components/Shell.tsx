@@ -52,6 +52,14 @@ function NavIcon({ name }: { name: string }) {
           <path d="M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3" />
         </svg>
       );
+    case 'flow':
+      return (
+        <svg {...common}>
+          <path d="M4 6h6M14 6h6M4 12h16M4 18h6M14 18h6" />
+          <circle cx="10" cy="6" r="1.6" />
+          <circle cx="10" cy="18" r="1.6" />
+        </svg>
+      );
     case 'analytics':
       return (
         <svg {...common}>
@@ -86,6 +94,7 @@ function NavIcon({ name }: { name: string }) {
 // instead of taking a top-bar slot.
 const nav = [
   { to: '/swap', label: 'Swap', icon: 'swap' },
+  { to: '/flow', label: 'Flow', icon: 'flow' },
   { to: '/advanced', label: 'Advanced', icon: 'advanced' },
   { to: '/strategies', label: 'Bots', icon: 'strategies' },
   { to: '/portfolio', label: 'Portfolio', icon: 'portfolio' },
