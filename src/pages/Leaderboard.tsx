@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useWallet } from '@asentum/connect';
 import { useAsync } from '../lib/hooks';
@@ -46,6 +46,15 @@ export function Leaderboard() {
   const [sortDesc, setSortDesc] = useState(true);
   const [boardTab, setBoardTab] = useState<'wallets' | 'bots'>('wallets');
   const [strategySort, setStrategySort] = useState<'fills' | 'gross' | 'recent'>('fills');
+  const [slow, setSlow] = useState(false);
+
+  // A dead index makes every explorer call wait out its retries, so say that
+  // something is wrong instead of leaving the skeletons to look like a freeze.
+  useEffect(() => {
+    if (data || error) return;
+    const id = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(id);
+  }, [data, error]);
 
   const wallets = useMemo(() => (data ? walletRows(data) : []), [data]);
   const strategies = useMemo(
@@ -139,6 +148,16 @@ export function Leaderboard() {
           </button>
         </div>
 
+        {slow && !data && !error && (
+          <div className="notice" role="status" style={{ marginBottom: 18 }}>
+            <strong>The testnet index is not answering</strong>
+            <span>
+              Every explorer request is still waiting on retries, so the ranking cannot be read yet. This is a
+              connection problem, not an empty leaderboard. The page reports the failure on its own in a few seconds.
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="notice deploy-error" role="alert" style={{ marginBottom: 18 }}>
             <strong>Live refresh failed</strong>
@@ -224,7 +243,9 @@ export function Leaderboard() {
               <span className="label">Wallet ranking</span>
               <p className="muted" style={{ marginTop: 3 }}>
                 {sortedWallets.length === 0
-                  ? 'Awaiting the first verified execution'
+                  ? loading && !data
+                    ? 'Reading verified contracts from the testnet node…'
+                    : 'Awaiting the first verified execution'
                   : 'Click a column to re-rank · every bot belongs to the wallet above it'}
               </p>
             </div>

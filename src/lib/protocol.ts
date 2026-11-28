@@ -248,9 +248,31 @@ export async function loadProtocol(owner?: string): Promise<ProtocolSnapshot> {
   return refreshProtocol(owner);
 }
 
+/**
+ * The indexer answers each request with three 8-second attempts, and discovery
+ * makes several of them in sequence. When the index is down that used to keep
+ * the leaderboard on skeletons for over a minute, so the whole build gets one
+ * deadline: either a snapshot or a clear error within seconds.
+ */
+const PROTOCOL_DEADLINE_MS = 12_000;
+
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(
+        `The Asentum explorer did not answer within ${Math.round(ms / 1000)} seconds, so no contract data could be read.`,
+      ));
+    }, ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
 function refreshProtocol(owner?: string): Promise<ProtocolSnapshot> {
   if (inflight) return inflight;
-  inflight = buildSnapshot(owner)
+  inflight = withDeadline(buildSnapshot(owner), PROTOCOL_DEADLINE_MS)
     .then((snapshot) => {
       cached = { at: Date.now(), snapshot };
       storeSnapshot(snapshot);
