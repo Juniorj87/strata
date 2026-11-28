@@ -1163,6 +1163,10 @@ export function Deploy() {
                     <span className="builder-step-title">
                       <span className="builder-step-num">1</span>
                       Market &amp; Allocation
+                      <InfoTip
+                        label="What step 1 decides"
+                        text="Step 1 picks one live pool and the capital the bot contract will hold. Deposited tokens leave your wallet and sit in the bot contract until you stop it and withdraw."
+                      />
                     </span>
                     <span className="field-help">{activeBot.blurb}</span>
                   </div>
@@ -1205,7 +1209,13 @@ export function Deploy() {
                   {template.id === 'dca' && (
                     <div className="amount-field">
                       <div className="amount-field-head">
-                        <label htmlFor="dcaBudget">Total budget</label>
+                        <label htmlFor="dcaBudget">
+                          Total budget
+                          <InfoTip
+                            label="How the DCA budget is used"
+                            text="The whole ASE budget moves into the bot contract at launch. Each run spends 'Spend per purchase' until the budget is used up; leftover ASE stays in the contract and is returned when you stop."
+                          />
+                        </label>
                         <span className="field-help">Available: {aseBalance} ASE</span>
                       </div>
                       <div className="amount-input">
@@ -1224,7 +1234,13 @@ export function Deploy() {
                   {template.id === 'limit-exit' && (
                     <div className="amount-field">
                       <div className="amount-field-head">
-                        <label htmlFor="limitSize">Amount to sell</label>
+                        <label htmlFor="limitSize">
+                          Amount to sell
+                          <InfoTip
+                            label="How the take-profit sell works"
+                            text="This exact amount leaves your wallet now and is sold once, on the first scheduled check where the pool price reaches your target. After that sale the schedule stops."
+                          />
+                        </label>
                         <span className="field-help">Available: {tokenBalance} {sym}</span>
                       </div>
                       <div className="amount-input">
@@ -1244,7 +1260,13 @@ export function Deploy() {
                     <div className="param-grid">
                       <div className="amount-field">
                         <div className="amount-field-head">
-                          <label htmlFor="gridBudget">Tokens to sell</label>
+                          <label htmlFor="gridBudget">
+                            Tokens to sell
+                            <InfoTip
+                              label="Grid sell inventory"
+                              text="Inventory for the sell levels. Each level sells one slice when the price steps up; unsold tokens are returned to you when you stop the bot."
+                            />
+                          </label>
                           <span className="field-help">Avail: {tokenBalance} {sym}</span>
                         </div>
                         <div className="amount-input">
@@ -1261,7 +1283,13 @@ export function Deploy() {
 
                       <div className="amount-field">
                         <div className="amount-field-head">
-                          <label htmlFor="gridAse">ASE to buy with</label>
+                          <label htmlFor="gridAse">
+                            ASE to buy with
+                            <InfoTip
+                              label="Grid buy reserve"
+                              text="A reserve kept separately from the token side for the buy levels. Each level spends one slice of it, and whatever is left comes back when you stop."
+                            />
+                          </label>
                           <span className="field-help">Avail: {aseBalance} ASE</span>
                         </div>
                         <div className="amount-input">
@@ -1281,7 +1309,13 @@ export function Deploy() {
                   {template.id === 'risk-managed' && (
                     <div className="amount-field">
                       <div className="amount-field-head">
-                        <label htmlFor="riskAllocation">Total token allocation</label>
+                        <label htmlFor="riskAllocation">
+                          Total token allocation
+                          <InfoTip
+                            label="What the allocation caps"
+                            text="The maximum amount of this token the bot may ever sell. It sits in the contract and is returned when you stop, whether or not every exit rule fired."
+                          />
+                        </label>
                         <span className="field-help">Available: {tokenBalance} {sym}</span>
                       </div>
                       <div className="amount-input">
@@ -1300,7 +1334,13 @@ export function Deploy() {
                   {template.id === 'twap' && (
                     <div className="amount-field">
                       <div className="amount-field-head">
-                        <label htmlFor="twapBudget">Amount to sell</label>
+                        <label htmlFor="twapBudget">
+                          Amount to sell
+                          <InfoTip
+                            label="How TWAP splits the amount"
+                            text="The total token amount to sell, divided into equal slices. Every slice is a separate AMM swap, so one failed run can be retried while escrow remains."
+                          />
+                        </label>
                         <span className="field-help">Available: {tokenBalance} {sym}</span>
                       </div>
                       <div className="amount-input">
@@ -1329,11 +1369,23 @@ export function Deploy() {
                     <>
                       <div className="param-grid">
                         <div className="field" style={{ marginTop: 0 }}>
-                          <label htmlFor="dcaBuySize">Spend per purchase · ASE</label>
+                          <label htmlFor="dcaBuySize">
+                            Spend per purchase · ASE
+                            <InfoTip
+                              label="Purchase size"
+                              text="How much ASE one scheduled run spends. Budget ÷ this size is roughly how many purchases the bot will make before the budget is used up."
+                            />
+                          </label>
                           <input id="dcaBuySize" className="input" value={buySizeAse} onChange={(event) => setBuySizeAse(event.target.value)} inputMode="decimal" />
                         </div>
                         <div className="field" style={{ marginTop: 0 }}>
-                          <label>Buy frequency</label>
+                          <label>
+                            Buy frequency
+                            <InfoTip
+                              label="Scheduling cadence"
+                              text="How often the on-chain schedule fires. Cron enforces a 60-second minimum, and the first run is at least five minutes after the bot is armed."
+                            />
+                          </label>
                           <div className="chip-row">
                             {intervalChips.map((chip) => (
                               <button key={chip.value} type="button" className={interval === chip.value ? 'chip-btn active' : 'chip-btn'} onClick={() => setInterval(chip.value)}>
@@ -1349,7 +1401,13 @@ export function Deploy() {
                   {template.id === 'limit-exit' && (
                     <div className="param-grid">
                       <div className="field" style={{ marginTop: 0 }}>
-                        <label>Target rise</label>
+                        <label>
+                          Target rise
+                          <InfoTip
+                            label="What the target is measured against"
+                            text="The target is measured from the pool price at the moment the bot was armed, not from your own entry price. The trigger is a scheduled check, not a resting order."
+                          />
+                        </label>
                         <div className="chip-row">
                           {[2, 5, 10, 20].map((pct) => (
                             <button
@@ -1377,7 +1435,13 @@ export function Deploy() {
                     <>
                       <div className="param-grid">
                         <div className="field" style={{ marginTop: 0 }}>
-                          <label>Step between levels</label>
+                          <label>
+                            Step between levels
+                            <InfoTip
+                              label="Grid step size"
+                              text="Distance between levels as a percentage. A 1% step buys 1% below and sells 1% above the reference price: a smaller step fills more often but earns less per fill."
+                            />
+                          </label>
                           <div className="chip-row">
                             {[100, 200, 500].map((bps) => (
                               <button key={bps} type="button" className={Number(threshold) === bps ? 'chip-btn active' : 'chip-btn'} onClick={() => setThreshold(String(bps))}>
@@ -1387,7 +1451,13 @@ export function Deploy() {
                           </div>
                         </div>
                         <div className="field" style={{ marginTop: 0 }}>
-                          <label>Number of levels</label>
+                          <label>
+                            Number of levels
+                            <InfoTip
+                              label="Level count"
+                              text="How many buy and sell levels the grid opens on each side. More levels means smaller slices per level and more scheduled runs."
+                            />
+                          </label>
                           <div className="chip-row">
                             {[3, 5, 10].map((count) => (
                               <button key={count} type="button" className={levelCount === count ? 'chip-btn active' : 'chip-btn'} onClick={() => changeLevels(String(count))}>
@@ -1406,7 +1476,13 @@ export function Deploy() {
                   {template.id === 'risk-managed' && (
                     <div className="param-grid">
                       <div className="field" style={{ marginTop: 0 }}>
-                        <label>Stop-loss</label>
+                        <label>
+                          Stop-loss
+                          <InfoTip
+                            label="How the stop-loss executes"
+                            text="If the pool price falls this far below the arming price, the exit latches and the bot sells one trade size per run until the allocation is used. It is not one atomic market exit."
+                          />
+                        </label>
                         <div className="chip-row">
                           {[5, 10, 15].map((pct) => (
                             <button key={pct} type="button" className={stopLossPct === pct ? 'chip-btn active' : 'chip-btn'} onClick={() => setStopLossBps(String(pct * 100))}>
@@ -1416,7 +1492,13 @@ export function Deploy() {
                         </div>
                       </div>
                       <div className="field" style={{ marginTop: 0 }}>
-                        <label>Take-profit</label>
+                        <label>
+                          Take-profit
+                          <InfoTip
+                            label="How the take-profit executes"
+                            text="If the pool price rises this far above the arming price, the bot starts selling the allocation at the same per-run size. The trigger is checked on each scheduled run."
+                          />
+                        </label>
                         <div className="chip-row">
                           {[5, 10, 20].map((pct) => (
                             <button key={pct} type="button" className={takeProfitPct === pct ? 'chip-btn active' : 'chip-btn'} onClick={() => setTakeProfitBps(String(pct * 100))}>
@@ -1432,7 +1514,13 @@ export function Deploy() {
                     <>
                       <div className="param-grid">
                         <div className="field" style={{ marginTop: 0 }}>
-                          <label>Number of orders</label>
+                          <label>
+                            Number of orders
+                            <InfoTip
+                              label="Slice count"
+                              text="How many slices the total amount is split into. Fewer, larger slices finish sooner; more slices reduce the price impact of each swap."
+                            />
+                          </label>
                           <div className="chip-row">
                             {[5, 10, 20].map((count) => (
                               <button key={count} type="button" className={sliceCount === count ? 'chip-btn active' : 'chip-btn'} onClick={() => changeSlices(count)}>
@@ -1482,13 +1570,25 @@ export function Deploy() {
                             <input id="riskSize" className="input" value={size} onChange={(event) => setSize(event.target.value)} inputMode="decimal" />
                           </div>
                           <div className="field" style={{ marginTop: 0 }}>
-                            <label htmlFor="riskCostBasis">Average buy price · ASE</label>
+                            <label htmlFor="riskCostBasis">
+                              Average buy price · ASE
+                              <InfoTip
+                                label="Why the cost basis matters"
+                                text="Your own average entry in ASE. Loss and profit limits are measured against it, so an empty field means the bot cannot compute realised loss."
+                              />
+                            </label>
                             <input id="riskCostBasis" className="input" value={costBasis} onChange={(event) => setCostBasis(event.target.value)} placeholder="e.g. 0.302" inputMode="decimal" />
                           </div>
                         </div>
                         <div className="param-grid">
                           <div className="field" style={{ marginTop: 0 }}>
-                            <label htmlFor="riskDailyLoss">Daily loss cap · ASE</label>
+                            <label htmlFor="riskDailyLoss">
+                              Daily loss cap · ASE
+                              <InfoTip
+                                label="What the loss cap counts"
+                                text="Realised loss that stops trading for the rest of the day. It is calculated from your declared average buy price, not from an external price feed."
+                              />
+                            </label>
                             <input id="riskDailyLoss" className="input" value={dailyLossLimit} onChange={(event) => setDailyLossLimit(event.target.value)} inputMode="decimal" />
                           </div>
                           <div className="field" style={{ marginTop: 0 }}>
@@ -1507,7 +1607,13 @@ export function Deploy() {
 
                     {template.id === 'twap' && (
                       <div className="field" style={{ marginTop: 0 }}>
-                        <label>Slice interval</label>
+                        <label>
+                          Slice interval
+                          <InfoTip
+                            label="Total working time"
+                            text="Time between slices. The whole sale takes orders × interval, so 10 slices an hour apart finish in about ten hours."
+                          />
+                        </label>
                         <div className="chip-row">
                           {intervalChips.map((chip) => (
                             <button key={chip.value} type="button" className={interval === chip.value ? 'chip-btn active' : 'chip-btn'} onClick={() => setInterval(chip.value)}>
@@ -1533,7 +1639,13 @@ export function Deploy() {
                 </details>
 
                 <div className="terminal-note">
-                  <span>Cron gas escrow (unused ASE returned on stop)</span>
+                  <span>
+                    Cron gas escrow (unused ASE returned on stop)
+                    <InfoTip
+                      label="What you will sign"
+                      text="Create the bot contract, arm its schedule, then deposit the tokens for token bots. Each step is a separate wallet confirmation and nothing is signed silently."
+                    />
+                  </span>
                   <strong className="mono">~{escrow} ASE</strong>
                 </div>
 

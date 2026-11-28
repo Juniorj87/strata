@@ -8,6 +8,8 @@ import { fmtDuration, fmtWei, shortHash, weiToAse } from '../lib/format';
 import { CodeBlock } from '../components/CodeBlock';
 import { MARKETPLACE_ADDRESS } from '../lib/marketplace';
 import { StrategyPnlPanel } from '../components/StrategyPnlPanel';
+import { StrategyPassport } from '../components/StrategyPassport';
+import { StrategyReplayPanel } from '../components/StrategyReplayPanel';
 import { buildCloneStrategyUrl, buildCronDecisionFeed, inspectContractSafety } from '../lib/strategyAudit';
 import { botTypeFor, isPerpTemplate } from '../lib/templates';
 import { closeBot } from '../lib/botLifecycle';
@@ -304,8 +306,8 @@ export function StrategyDetail() {
   return (
     <>
       <section className="wrap detail-head">
-        <Link className="link-arrow" to="/portfolio" style={{ display: 'inline-block', marginBottom: 10 }}>
-          ← My bots
+        <Link className="link-arrow" to={walletIsOwner ? '/portfolio' : '/strategies'} style={{ display: 'inline-block', marginBottom: 10 }}>
+          {walletIsOwner ? '← My bots' : '← Strategy catalog'}
         </Link>
         <div>
           <span className="label">
@@ -316,7 +318,9 @@ export function StrategyDetail() {
         <p className="section-note" style={{ maxWidth: 720, marginTop: 12 }}>
           {notArmed
             ? 'This contract was deployed but never armed: it has no owner on chain, holds no funds and will never run. Remove the entry and create a new bot.'
-            : 'This is your bot\'s management page: live status, balances, trade history and contract details. Nothing here needs configuring — the bot runs on-chain on its schedule. Stop bot cancels the schedule and leaves the funds in the contract; Close bot & return funds also sends everything back to your wallet.'}
+            : walletIsOwner
+              ? 'This is your bot\'s management page: live status, balances, trade history and contract details. Nothing here needs configuring — the bot runs on-chain on its schedule. Stop bot cancels the schedule and leaves the funds in the contract; Close bot & return funds also sends everything back to your wallet.'
+              : 'A public record of a bot running on Asentum. Every figure below is read from the contract account and its on-chain events, so the same page shows the same numbers to everyone. Copy its settings into a bot of your own — your funds stay in your own contract.'}
         </p>
         <div className="detail-meta">
           <span className={statusClass}>{statusLabel}</span>
@@ -487,6 +491,7 @@ export function StrategyDetail() {
       {detailTab === 'overview' && (
       <>
       <section className="wrap" style={{ paddingBottom: 24 }}>
+        <div className="panels">
         {isPerp ? (
           <div className="panel pnl-panel">
             <div className="panel-head">
@@ -543,7 +548,15 @@ export function StrategyDetail() {
         ) : (
           strategy.token && strategy.tokenDecimals !== null && <StrategyPnlPanel strategy={strategy} />
         )}
+          <StrategyPassport strategy={strategy} />
+        </div>
       </section>
+
+      {!isPerp && (
+        <section className="wrap" style={{ paddingBottom: 24 }}>
+          <StrategyReplayPanel strategy={strategy} />
+        </section>
+      )}
 
       <section className="wrap" style={{ paddingBottom: 80 }}>
         <div className="panel">

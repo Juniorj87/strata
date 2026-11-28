@@ -176,6 +176,218 @@ export function routeLabel(route: RouteQuote | null): string {
   return names.join(' → ');
 }
 
+/**
+ * One order split across both spot AMMs.
+ *
+ * A CPMM prices the last unit worse than the first, so two smaller swaps in
+ * two separate pools can return more than one large swap in the deepest pool.
+ * This is an optional second signature, never the default: a split only
+ * appears when both venues list the pair and the extra output is real.
+ */
+export interface SplitLeg {
+  pool: SwapToken;
+  quote: SwapQuote;
+}
+
+export interface SplitPlan {
+  legs: SplitLeg[];
+  amountIn: bigint;
+  amountOut: bigint;
+  minOut: bigint;
+  priceImpactPct: number;
+  /** What the single best venue would have paid for the whole amount. */
+  singleBestOut: bigint;
+  gainOut: bigint;
+  gainBps: number;
+}
+
+/**
+ * Fractions tried on both venues. Two quotes per fraction, so the grid stays
+ * cheap; the output curve is concave, which makes a coarse grid enough.
+ */
+const SPLIT_FRACTIONS = [0.5, 0.4, 0.6, 0.3, 0.7];
+
+/** A second wallet prompt is only worth it above this gain (0.05%). */
+export const SPLIT_MIN_GAIN_BPS = 5;
+
+/**
+ * Best split of a direct pair across every venue that lists it.
+ *
+ * Returns null when the pair is not direct (token -> token already routes
+ * through ASE), when only one venue prices it, or when the split does not
+ * beat the best single pool by SPLIT_MIN_GAIN_BPS.
+ */
+export async function findSplitRoute(
+  tokenIn: SwapToken,
+  tokenOut: SwapToken,
+  amountIn: bigint,
+  { tokens, slippageBps }: RouteOptions,
+): Promise<SplitPlan | null> {
+  if (amountIn <= 0n) return null;
+  // Cross-asset swaps are already two hops; splitting them would mean four
+  // wallet prompts for a smaller gain.
+  if (!tokenIn.isNative && !tokenOut.isNative) return null;
+
+  const asset = tokenIn.isNative ? tokenOut : tokenIn;
+  const candidates = poolCandidates(asset, tokens);
+  const pools: SwapToken[] = [];
+  for (const venue of ['auras', 'asedex'] as const) {
+    const pool = candidates.find((item) => item.venue === venue);
+    if (pool) pools.push(pool);
+  }
+  if (pools.length < 2) return null;
+
+  const full = await Promise.allSettled(
+    pools.map((pool) => quoteSwap({ tokenIn, tokenOut, amountIn, pool, slippageBps })),
+  );
+  const priced = full
+    .map((result, index) => (result.status === 'fulfilled' ? { pool: pools[index], quote: result.value } : null))
+    .filter((item): item is { pool: SwapToken; quote: SwapQuote } => item !== null);
+  if (priced.length < 2) return null;
+
+  const singleBest = priced.reduce((best, item) => (item.quote.amountOut > best.quote.amountOut ? item : best));
+
+  const [first, second] = priced;
+  const percent = 100n;
+  let best: { firstAmount: bigint; secondAmount: bigint; firstQuote: SwapQuote; secondQuote: SwapQuote; totalOut: bigint } | null = null;
+
+  for (const fraction of SPLIT_FRACTIONS) {
+    const firstAmount = (amountIn * BigInt(Math.round(fraction * 100))) / percent;
+    if (firstAmount <= 0n || firstAmount >= amountIn) continue;
+    const secondAmount = amountIn - firstAmount;
+    const [a, b] = await Promise.allSettled([
+      quoteSwap({ tokenIn, tokenOut, amountIn: firstAmount, pool: first.pool, slippageBps }),
+      quoteSwap({ tokenIn, tokenOut, amountIn: secondAmount, pool: second.pool, slippageBps }),
+    ]);
+    if (a.status !== 'fulfilled' || b.status !== 'fulfilled') continue;
+    const totalOut = a.value.amountOut + b.value.amountOut;
+    if (!best || totalOut > best.totalOut) {
+      best = { firstAmount, secondAmount, firstQuote: a.value, secondQuote: b.value, totalOut };
+    }
+  }
+
+  if (!best) return null;
+  const gainOut = best.totalOut - singleBest.quote.amountOut;
+  if (gainOut <= 0n) return null;
+  const gainBps = Number((gainOut * 10_000n) / singleBest.quote.amountOut);
+  if (gainBps < SPLIT_MIN_GAIN_BPS) return null;
+
+  const impact = Number(
+    ((best.firstQuote.priceImpactPct * Number(best.firstAmount)
+      + best.secondQuote.priceImpactPct * Number(best.secondAmount)) / Number(amountIn)).toFixed(4),
+  );
+
+  return {
+    legs: [
+      { pool: first.pool, quote: best.firstQuote },
+      { pool: second.pool, quote: best.secondQuote },
+    ],
+    amountIn,
+    amountOut: best.totalOut,
+    minOut: best.firstQuote.minOut + best.secondQuote.minOut,
+    priceImpactPct: Number.isFinite(impact) ? impact : 0,
+    singleBestOut: singleBest.quote.amountOut,
+    gainOut,
+    gainBps,
+  };
+}
+
+export interface ExecuteSplitParams {
+  client: AsentumClient;
+  ownerHex: string;
+  tokenIn: SwapToken;
+  tokenOut: SwapToken;
+  plan: SplitPlan;
+  slippageBps: number;
+  onStage?: (stage: string) => void;
+}
+
+export interface ExecuteSplitResult {
+  hashes: string[];
+  approvalHashes: string[];
+  legs: {
+    hash: string;
+    approvalHash?: string;
+    poolId: string;
+    venue: SwapToken['venue'];
+    amountIn: bigint;
+    minOut: bigint;
+    received: bigint;
+  }[];
+  received: bigint;
+}
+
+/**
+ * Execute a split order one leg at a time. Each leg is re-quoted against its
+ * own pool right before signing, so its minimum output matches the pool it
+ * actually trades in rather than the other venue's reserves.
+ */
+export async function executeSplitPlan({
+  client,
+  ownerHex,
+  tokenIn,
+  tokenOut,
+  plan,
+  slippageBps,
+  onStage,
+}: ExecuteSplitParams): Promise<ExecuteSplitResult> {
+  const hashes: string[] = [];
+  const approvalHashes: string[] = [];
+  const legs: ExecuteSplitResult['legs'] = [];
+  let received = 0n;
+
+  for (let index = 0; index < plan.legs.length; index += 1) {
+    const planned = plan.legs[index];
+    const step = ` (${index + 1}/${plan.legs.length})`;
+    const venue = planned.pool.venue === 'asedex' ? 'AseDex' : 'Auras';
+    onStage?.(`Re-quoting the ${venue} half${step}…`);
+    const fresh = await quoteSwap({
+      tokenIn,
+      tokenOut,
+      amountIn: planned.quote.amountIn,
+      pool: planned.pool,
+      slippageBps,
+    });
+
+    onStage?.(`${tokenIn.symbol} → ${tokenOut.symbol} on ${venue}${step}`);
+    const result = await executeSwap({
+      client,
+      ownerHex,
+      tokenIn,
+      pool: planned.pool,
+      amountIn: fresh.amountIn,
+      minOut: fresh.minOut,
+      onStage,
+    });
+    hashes.push(result.hash);
+    if (result.approvalHash) approvalHashes.push(result.approvalHash);
+
+    onStage?.(`Waiting for the ${venue} half${step}…`);
+    const receipt = await client.waitReceipt(result.hash, 180_000);
+    if (!receipt.success) {
+      throw new Error(
+        `The ${venue} half of the order reverted on chain. ${
+          index > 0 ? 'The first half already settled; your balance reflects only that part.' : 'No balance changed.'
+        }`,
+      );
+    }
+    const actual = await readSwappedAmount(receipt as unknown as Record<string, unknown>).catch(() => null);
+    const legReceived = actual && actual > 0n ? actual : fresh.amountOut;
+    received += legReceived;
+    legs.push({
+      hash: result.hash,
+      approvalHash: result.approvalHash,
+      poolId: planned.pool.poolId,
+      venue: planned.pool.venue,
+      amountIn: fresh.amountIn,
+      minOut: fresh.minOut,
+      received: legReceived,
+    });
+  }
+
+  return { hashes, approvalHashes, legs, received };
+}
+
 export interface ExecuteRouteParams {
   client: AsentumClient;
   ownerHex: string;

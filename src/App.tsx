@@ -10,7 +10,6 @@ import { Activity } from './pages/Activity';
 import { Portfolio } from './pages/Portfolio';
 import { Marketplace } from './pages/Marketplace';
 import { Swap } from './pages/Swap';
-import { Flow } from './pages/Flow';
 import { AdvancedTrading } from './pages/AdvancedTrading';
 import { CreateToken } from './pages/CreateToken';
 
@@ -21,7 +20,6 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/deploy" element={<Deploy />} />
         <Route path="/swap" element={<Swap />} />
-        <Route path="/flow" element={<Flow />} />
         <Route path="/advanced" element={<AdvancedTrading />} />
         <Route path="/create-token" element={<CreateToken />} />
         <Route path="/portfolio" element={<Portfolio />} />

@@ -16,7 +16,9 @@ export default defineConfig(({ mode }) => {
   };
   return {
     plugins: [react()],
-    server: { proxy: explorerProxy },
+    // The project lives on a Windows drive mounted into WSL, where inotify does
+    // not fire; without polling the dev server keeps serving the pre-edit code.
+    server: { proxy: explorerProxy, watch: { usePolling: true, interval: 300 } },
     preview: { proxy: explorerProxy },
   };
 });

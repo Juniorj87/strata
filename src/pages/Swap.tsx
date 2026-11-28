@@ -14,9 +14,12 @@ import {
 } from '../lib/swap';
 import {
   executeRoute,
+  executeSplitPlan,
   findRoute,
+  findSplitRoute,
   routeLabel,
   type RouteQuote,
+  type SplitPlan,
 } from '../lib/router';
 import { reconcileSwaps, saveSwap, type SwapHistoryRecord } from '../lib/swapHistory';
 import { TokenMark } from '../components/TokenMark';
@@ -176,6 +179,12 @@ export function Swap() {
   const [picker, setPicker] = useState<'in' | 'out' | null>(null);
   const [holdings, setHoldings] = useState<UserTokenHolding[]>([]);
   const [route, setRoute] = useState<RouteQuote | null>(null);
+  // A split is opt-in: it costs one extra wallet confirmation, so it is never
+  // switched on behind the user's back.
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  // The plan is stored with the inputs it was priced for, so a stale split can
+  // never be shown (or signed) after the amount changes.
+  const [splitQuote, setSplitQuote] = useState<{ key: string; plan: SplitPlan | null; error: string } | null>(null);
   const [quoteError, setQuoteError] = useState('');
   const [quoteStale, setQuoteStale] = useState(false);
   const [quoteTick, setQuoteTick] = useState(0);
@@ -280,8 +289,56 @@ export function Swap() {
     return () => window.clearTimeout(timer);
   }, [tokenIn, tokenOut, amountIn, slippageBps, universe.tokens, sameToken, quoteTick]);
 
+  // Both venues must list the same non-native asset for a split to exist. This
+  // is a local check on the pool list, so the toggle never waits on the node.
+  const splitAvailable = useMemo(() => {
+    const asset = tokenIn.isNative ? tokenOut : tokenIn;
+    if (!asset) return false;
+    const venues = new Set(
+      universe.tokens
+        .filter((item) => item.address.toLowerCase() === asset.address.toLowerCase())
+        .map((item) => item.venue),
+    );
+    return venues.size > 1;
+  }, [tokenIn, tokenOut, universe.tokens]);
+
+  // A pair that loses its second venue must not keep a stale tick in Split;
+  // the tick stays in state but only counts while a second venue exists.
+  const splitOn = splitEnabled && splitAvailable;
+
+  const splitKey = `${tokenIn.address}|${tokenOut?.address ?? ''}|${amountIn}|${slippageBps}`;
+
+  useEffect(() => {
+    if (!splitOn || !tokenOut || amountIn <= 0n || sameToken) return;
+    let active = true;
+    const key = splitKey;
+    const timer = window.setTimeout(() => {
+      findSplitRoute(tokenIn, tokenOut, amountIn, { tokens: universe.tokens, slippageBps })
+        .then((plan) => {
+          if (active) setSplitQuote({ key, plan, error: '' });
+        })
+        .catch((err: unknown) => {
+          if (active) {
+            setSplitQuote({ key, plan: null, error: err instanceof Error ? err.message : String(err) });
+          }
+        });
+    }, 450);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [splitOn, tokenIn, tokenOut, amountIn, slippageBps, universe.tokens, sameToken, splitKey]);
+
   const walletBalanceIn = balanceOf(holdings, tokenIn);
   const insufficient = amountIn > 0n && amountIn > walletBalanceIn;
+  const splitPriced = splitQuote?.key === splitKey;
+  const splitPlan = splitOn && splitPriced ? (splitQuote?.plan ?? null) : null;
+  const splitError = splitOn && splitPriced ? (splitQuote?.error ?? '') : '';
+  const splitLoading = splitOn && Boolean(tokenOut) && amountIn > 0n && !sameToken && !splitPriced;
+  const splitActive = Boolean(splitOn && splitPlan && tokenOut);
+  const shownOut = splitActive && splitPlan ? splitPlan.amountOut : route?.amountOut ?? null;
+  const shownMinOut = splitActive && splitPlan ? splitPlan.minOut : route?.minOut ?? null;
+  const shownImpact = splitActive && splitPlan ? splitPlan.priceImpactPct : route?.priceImpactPct ?? null;
   const canSwap = Boolean(wallet.connected && tokenOut && route && amountIn > 0n && !insufficient && !busy && !sameToken);
 
   const setSlippage = (next: number) => {
@@ -292,6 +349,7 @@ export function Swap() {
 
   const resetQuote = () => {
     setRoute(null);
+    setSplitQuote(null);
     setQuoteError('');
     setQuoteStale(false);
     setMessage('');
@@ -343,6 +401,62 @@ export function Swap() {
     setTxHash('');
     try {
       const ownerHex = toHexAddress(wallet.address);
+      if (splitOn && splitPlan) {
+        setStage('Refreshing the split before you sign…');
+        const freshSplit = await findSplitRoute(tokenIn, tokenOut, amountIn, {
+          tokens: universe.tokens,
+          slippageBps,
+        });
+        if (!freshSplit) {
+          throw new Error(
+            'The split no longer beats a single venue. Turn the split off and swap normally — nothing was sent.',
+          );
+        }
+        const splitResult = await executeSplitPlan({
+          client,
+          ownerHex,
+          tokenIn,
+          tokenOut,
+          plan: freshSplit,
+          slippageBps,
+          onStage: setStage,
+        });
+        const owner = wallet.address;
+        setTxHash(splitResult.hashes[splitResult.hashes.length - 1] ?? '');
+        splitResult.legs.forEach((leg) => {
+          saveSwap(owner, {
+            hash: leg.hash,
+            approvalHash: leg.approvalHash,
+            wallet: owner,
+            timestamp: Date.now(),
+            poolId: leg.poolId,
+            venue: leg.venue,
+            tokenIn: { address: tokenIn.address, symbol: tokenIn.symbol, decimals: tokenIn.decimals },
+            tokenOut: { address: tokenOut.address, symbol: tokenOut.symbol, decimals: tokenOut.decimals },
+            amountIn: leg.amountIn.toString(),
+            quotedOut: leg.received.toString(),
+            minOut: leg.minOut.toString(),
+            status: 'confirmed',
+            amountOut: leg.received.toString(),
+          });
+        });
+        setMessage(
+          `${formatUnits(splitResult.received, tokenOut.decimals, 6)} ${tokenOut.symbol} received · split across Auras and AseDex`,
+        );
+        setStage('');
+        setAmount('');
+        setRoute(null);
+        setSplitQuote(null);
+        pools.refresh();
+        asedexPools.refresh();
+        setHistory(await reconcileSwaps(wallet.address));
+        const all = [...(pools.data ?? []), ...(asedexPools.data ?? [])];
+        fetchUserTokenHoldings(wallet.address, all, wallet.ase1Address)
+          .then(setHoldings)
+          .catch(() => { /* balances refresh on the next poll */ });
+        return;
+      }
+
       setStage('Refreshing the best route…');
       // Route and guard are re-read immediately before signing.
       const fresh = await findRoute(tokenIn, tokenOut, amountIn, { tokens: universe.tokens, slippageBps });
@@ -545,8 +659,8 @@ export function Swap() {
                   <output className="swap-output mono">
                     {quoting && !route
                       ? '…'
-                      : route && tokenOut
-                        ? formatUnits(route.amountOut, tokenOut.decimals, 8)
+                      : shownOut !== null && tokenOut
+                        ? formatUnits(shownOut, tokenOut.decimals, 8)
                         : '0.0'}
                   </output>
                   <button
@@ -562,9 +676,18 @@ export function Swap() {
                 </div>
                 {route && tokenOut && (
                   <p className="swap-receive-note">
-                    Best route: <strong>{routeLabel(route)}</strong>
-                    {route.legs.length > 1 ? ' · via ASE' : ''}
-                    {route.compared > 1 ? ` · compared ${route.compared} pools` : ''}
+                    {splitActive && splitPlan ? (
+                      <>
+                        Split route: <strong>Auras + AseDex</strong>
+                        {' '}· 2 swaps · +{formatUnits(splitPlan.gainOut, tokenOut.decimals, 6)} {tokenOut.symbol} over one venue
+                      </>
+                    ) : (
+                      <>
+                        Best route: <strong>{routeLabel(route)}</strong>
+                        {route.legs.length > 1 ? ' · via ASE' : ''}
+                        {route.compared > 1 ? ` · compared ${route.compared} pools` : ''}
+                      </>
+                    )}
                   </p>
                 )}
               </div>
@@ -581,18 +704,18 @@ export function Swap() {
                 <div>
                   <dt>Minimum received</dt>
                   <dd className="mono">
-                    {route && tokenOut ? `${formatUnits(route.minOut, tokenOut.decimals, 8)} ${tokenOut.symbol}` : '—'}
+                    {shownMinOut !== null && tokenOut ? `${formatUnits(shownMinOut, tokenOut.decimals, 8)} ${tokenOut.symbol}` : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt>Price impact</dt>
-                  <dd className={`mono ${route && route.priceImpactPct > 3 ? 'down' : route && route.priceImpactPct > 1 ? 'warn' : ''}`}>
-                    {route ? `${route.priceImpactPct.toFixed(2)}%` : '—'}
+                  <dd className={`mono ${shownImpact !== null && shownImpact > 3 ? 'down' : shownImpact !== null && shownImpact > 1 ? 'warn' : ''}`}>
+                    {shownImpact !== null ? `${shownImpact.toFixed(2)}%` : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt>Route</dt>
-                  <dd className="mono">{route ? routeLabel(route) : 'Auto'}</dd>
+                  <dd className="mono">{splitActive ? 'Auras + AseDex' : route ? routeLabel(route) : 'Auto'}</dd>
                 </div>
               </dl>
 
@@ -624,6 +747,45 @@ export function Swap() {
                 </div>
               </div>
 
+              <div className={splitAvailable ? 'split-order' : 'split-order is-locked'}>
+                <label className="split-order-toggle">
+                  <input
+                    type="checkbox"
+                    checked={splitOn}
+                    disabled={!splitAvailable}
+                    onChange={(event) => setSplitEnabled(event.target.checked)}
+                  />
+                  <span>
+                    Split this order across both AMMs
+                    <InfoTip
+                      label="How a split works"
+                      text="The same pair is priced on Auras and AseDex. Splitting the order in two means two smaller swaps, which usually move the price less than one large swap. It costs one extra wallet confirmation, and no split is offered unless it beats the best single pool."
+                    />
+                  </span>
+                </label>
+                {!splitAvailable && (
+                  <p className="swap-note muted">
+                    {tokenOut && !sameToken
+                      ? 'No split is possible yet: this token is listed on one AMM only, and a split needs the same pair priced on both Auras and AseDex. The option turns on by itself as soon as the second pool is live.'
+                      : 'Pick a token pair to see whether it can be split across Auras and AseDex.'}
+                  </p>
+                )}
+                {splitOn && splitLoading && <p className="swap-note muted">Pricing the split…</p>}
+                {splitOn && !splitLoading && splitPlan && tokenOut && (
+                  <p className="swap-note up">
+                    {formatUnits(splitPlan.amountOut, tokenOut.decimals, 6)} {tokenOut.symbol} across two swaps
+                    {' '}(+{formatUnits(splitPlan.gainOut, tokenOut.decimals, 6)} {tokenOut.symbol}, {(splitPlan.gainBps / 100).toFixed(2)}%
+                    {' '}better than one venue at {formatUnits(splitPlan.singleBestOut, tokenOut.decimals, 6)}).
+                  </p>
+                )}
+                {splitOn && !splitLoading && !splitPlan && !splitError && (
+                  <p className="swap-note muted">
+                    No split advantage at this size — the order goes through the best single pool.
+                  </p>
+                )}
+                {splitOn && splitError && <p className="swap-note warn">{splitError}</p>}
+              </div>
+
               <button
                 type="button"
                 className={canSwap ? 'btn btn-primary swap-action' : 'btn btn-ghost swap-action'}
@@ -641,6 +803,11 @@ export function Swap() {
               {route && quoteStale && (
                 <p className="swap-note muted">
                   This is the last value the pools returned. Every leg is re-quoted before you sign.
+                </p>
+              )}
+              {splitActive && (
+                <p className="swap-note muted">
+                  A split is two swaps, so two wallet confirmations. The first half can settle even if you reject the second.
                 </p>
               )}
               {insufficient && !quoteError && (
