@@ -30,6 +30,34 @@ function explorerApiBase(): string {
 }
 
 /**
+ * Explorer indexer availability.
+ *
+ * The indexer is a separate service behind the explorer and it does go down on
+ * its own (it answers 502 "indexer unreachable" while the chain node keeps
+ * serving fine). Every request to it takes ~10 seconds to fail at the gateway,
+ * so a page that waited on four of them used to sit on skeletons for a minute.
+ * One failure therefore opens a breaker: for the next minute the index-lookups
+ * return "nothing" immediately, the pages show an honest offline state, and
+ * the chain-node reads that do work are not held hostage by it.
+ */
+const INDEXER_TIMEOUT_MS = 3_500;
+const INDEXER_BREAKER_MS = 60_000;
+let indexerDownUntil = 0;
+
+/** True while the explorer indexer is known to be failing. */
+export function isIndexerDown(): boolean {
+  return Date.now() < indexerDownUntil;
+}
+
+function markIndexerDown() {
+  indexerDownUntil = Date.now() + INDEXER_BREAKER_MS;
+}
+
+function markIndexerUp() {
+  indexerDownUntil = 0;
+}
+
+/**
  * Auras AMM v2 (pool reads, quotes and swaps).
  *
  * Auras v2 shipped on 10 Nov 2026 as a fresh deployment, not an upgrade: the
@@ -965,14 +993,19 @@ export async function getRecentContracts(limit = 50, offset = 0): Promise<Indexe
   if (offset === 0 && _recentContractsCache && Date.now() - _recentContractsCache.at < 60_000) {
     return _recentContractsCache.rows.slice(0, limit);
   }
+  if (isIndexerDown()) return [];
   try {
     const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 2500);
+    const timeout = setTimeout(() => ctrl.abort(), INDEXER_TIMEOUT_MS);
     const res = await fetch(`${explorerApiBase()}/indexer/contracts?limit=${limit}&offset=${offset}`, {
       signal: ctrl.signal,
     });
     clearTimeout(timeout);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      markIndexerDown();
+      return [];
+    }
+    markIndexerUp();
     const json = JSON.parse(await res.text()) as { contracts?: IndexedContract[] };
     const rows = Array.isArray(json.contracts) ? json.contracts : [];
     const sorted = [...rows].sort((a, b) => Number(b.deployBlock ?? 0) - Number(a.deployBlock ?? 0));
@@ -1017,20 +1050,23 @@ export interface IndexedTransferRow {
  * Explorer-indexer GET with retries. The gateway intermittently answers
  * 502/504 on healthy endpoints, so a single failure must not empty a page.
  */
-export async function fetchIndexerJson<T>(url: string, timeoutMs = 8000): Promise<T | null> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const res = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (res.ok) return (await res.json()) as T;
-      if (res.status !== 429 && res.status < 500) return null;
-    } catch {
-      // retry below
+export async function fetchIndexerJson<T>(url: string, timeoutMs = INDEXER_TIMEOUT_MS): Promise<T | null> {
+  if (isIndexerDown()) return null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      markIndexerUp();
+      return (await res.json()) as T;
     }
-    await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    // A 4xx means this particular route is wrong, not that the index is down.
+    if (res.status !== 429 && res.status < 500) return null;
+  } catch {
+    // Timed out or unreachable - the breaker below records the outage.
   }
+  markIndexerDown();
   return null;
 }
 

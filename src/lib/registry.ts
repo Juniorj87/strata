@@ -728,57 +728,89 @@ export async function loadLocalStrategies(owner?: string): Promise<LiveStrategy[
   );
 }
 
+/** Resolve with the work's value, or with `fallback` if it takes too long. */
+async function withinMs<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const guard = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([work.catch(() => fallback), guard]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Every strategy this browser can honestly know about.
+ *
+ * The order matters for first paint: contracts that need only the chain node
+ * (configured + deployed from this browser) are read first, while the
+ * network-wide Hub discovery - which needs the explorer indexer - runs next to
+ * them with its own deadline. When the indexer is down the page therefore
+ * still paints the contracts it can verify, instead of waiting out the index.
+ */
 export async function loadStrategies(owner?: string): Promise<LiveStrategy[]> {
   const out: LiveStrategy[] = [];
+  const seen = new Set<string>();
+  const add = (list: (LiveStrategy | null)[]) => {
+    for (const strategy of list) {
+      if (!strategy || strategy.template === 'strata-hub') continue;
+      const key = strategy.address.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(strategy);
+    }
+  };
 
-  const configuredLoaded = await Promise.all(
+  // Chain-node only: configured contracts and this browser's own deployments.
+  let userAddresses: string[] = [];
+  try {
+    userAddresses = getUserStrategies()
+      .map((record) => record.address)
+      .filter((address) => !CONFIGURED.some((entry) => entry.address.toLowerCase() === address.toLowerCase()));
+  } catch {
+    // Local records unavailable - the on-chain paths below still run.
+  }
+  const configuredPromise = Promise.all(
     CONFIGURED
       .filter((entry) => entry.template !== 'strata-hub')
       .map((entry) => loadStrategy(entry.address, 'configured').catch(() => null)),
   );
-  for (const strategy of configuredLoaded) {
-    if (strategy && strategy.template !== 'strata-hub') out.push(strategy);
-  }
+  const userPromise = Promise.all(
+    userAddresses.map((address) => loadStrategy(address, 'user').catch(() => null)),
+  );
 
-  // Include user strategies deployed in this browser (in parallel)
-  try {
-    const userRecords = getUserStrategies();
-    const missing = userRecords.filter((rec) => !out.some((s) => s.address.toLowerCase() === rec.address.toLowerCase()));
-    const userLoaded = await Promise.all(
-      missing.map((rec) => loadStrategy(rec.address, 'user').catch(() => null)),
-    );
-    for (const strategy of userLoaded) {
-      if (strategy && strategy.template !== 'strata-hub') out.push(strategy);
-    }
-  } catch {
-    // non-blocking
-  }
-
-  // Canonical discovery: read the Hub registry so bots deployed from another
+  // Canonical discovery: the Hub registry, so bots deployed from another
   // browser, another origin or the Telegram client still appear here.
-  try {
-    const registered = (await fetchRegisteredStrategies(owner)).slice(0, 24);
-    const missing = registered.filter((address) => !out.some((s) => s.address.toLowerCase() === address));
-    const loaded = await Promise.all(missing.map((address) => loadStrategy(address, 'scan').catch(() => null)));
-    for (const strategy of loaded) {
-      if (strategy && strategy.template !== 'strata-hub') out.push(strategy);
-    }
-  } catch {
-    // Hub discovery can fail while the explorer is unhealthy; other paths still run.
-  }
+  const discoveryPromise = withinMs(fetchRegisteredStrategies(owner), 5_000, [] as string[]);
+  // Fallback: contracts deployed in the last few minutes, before the Hub
+  // registration lands. Runs on the chain node, so it is not tied to the index.
+  const recentPromise = withinMs(fetchRecentDeployments(60), 5_000, [] as string[]);
 
-  // Fallback: catch unregistered contracts deployed in the last few minutes.
-  try {
-    const recent = await fetchRecentDeployments(60);
+  const [configuredLoaded, userLoaded, registered, recent] = await Promise.all([
+    configuredPromise,
+    userPromise,
+    discoveryPromise,
+    recentPromise,
+  ]);
+  add(configuredLoaded);
+  add(userLoaded);
+
+  const missing = registered
+    .slice(0, 24)
+    .filter((address) => !seen.has(address.toLowerCase()));
+  add(await Promise.all(missing.map((address) => loadStrategy(address, 'scan').catch(() => null))));
+
+  if (recent.length > 0) {
+    const candidates: string[] = [];
     for (const address of recent) {
-      if (out.some((s) => s.address.toLowerCase() === address.toLowerCase())) continue;
+      if (seen.has(address.toLowerCase())) continue;
       const source = await getContractSource(address).catch(() => '');
       if (!source.includes('Strata template:') || source.includes('Strata template: strata-hub')) continue;
-      const strategy = await loadStrategy(address, 'scan');
-      if (strategy && strategy.template !== 'strata-hub') out.push(strategy);
+      candidates.push(address);
     }
-  } catch {
-    // discovery is a bonus - configured strategies still load without it
+    add(await Promise.all(candidates.slice(0, 12).map((address) => loadStrategy(address, 'scan').catch(() => null))));
   }
 
   return out;

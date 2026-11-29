@@ -41,7 +41,12 @@ function strategyValue(row: StrategyRow, key: 'fills' | 'gross' | 'recent'): num
 
 export function Leaderboard() {
   const wallet = useWallet();
-  const { data, loading, error, refresh } = useAsync(() => loadProtocol(), 30_000);
+  const { data, loading, error, refresh } = useAsync(
+    () => loadProtocol(wallet.address ?? undefined),
+    30_000,
+    true,
+    wallet.address,
+  );
   const [sortKey, setSortKey] = useState<SortKey>('points');
   const [sortDesc, setSortDesc] = useState(true);
   const [boardTab, setBoardTab] = useState<'wallets' | 'bots'>('wallets');
@@ -109,9 +114,11 @@ export function Leaderboard() {
       : 'Connection error'
     : loading && !data
       ? 'Reading verified contracts…'
-      : wallets.length === 0
-        ? 'No ranked wallets yet'
-        : `${fmtNum(wallets.length)} wallets · ${fmtNum(runningBots)} bots running`;
+      : data?.stale
+        ? `Cached snapshot · ${fmtAgeFrom(data.at)}`
+        : wallets.length === 0
+          ? 'No ranked wallets yet'
+          : `${fmtNum(wallets.length)} wallets · ${fmtNum(runningBots)} bots running`;
 
   return (
     <>
@@ -152,8 +159,19 @@ export function Leaderboard() {
           <div className="notice" role="status" style={{ marginBottom: 18 }}>
             <strong>The testnet index is not answering</strong>
             <span>
-              Every explorer request is still waiting on retries, so the ranking cannot be read yet. This is a
-              connection problem, not an empty leaderboard. The page reports the failure on its own in a few seconds.
+              The explorer index that lists registered contracts is not responding, so the ranking cannot be read
+              yet. This is a connection problem on the network&apos;s side, not an empty leaderboard — the chain
+              node itself is reachable.
+            </span>
+          </div>
+        )}
+
+        {data?.stale && !error && (
+          <div className="notice" role="status" style={{ marginBottom: 18 }}>
+            <strong>Showing the last snapshot</strong>
+            <span>
+              Saved {fmtAgeFrom(data.at)}, before the explorer index stopped answering. Every number below is real
+              on-chain data from that read, not a placeholder. It refreshes on its own once the index returns.
             </span>
           </div>
         )}
@@ -162,7 +180,7 @@ export function Leaderboard() {
           <div className="notice deploy-error" role="alert" style={{ marginBottom: 18 }}>
             <strong>Live refresh failed</strong>
             <span>
-              {error}. {data ? 'The ranking below is the last successfully indexed snapshot.' : 'No snapshot has loaded yet.'}
+              {error} {data ? 'The ranking below is the last successfully indexed snapshot.' : 'No snapshot has loaded yet.'}
             </span>
           </div>
         )}

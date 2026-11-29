@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useWallet } from '@asentum/connect';
 import { useAsync } from '../lib/hooks';
 import { NETWORK } from '../lib/network';
 import { loadStrategies } from '../lib/registry';
+import { isIndexerDown } from '../lib/rpc';
 import { StrategyCard } from '../components/StrategyCard';
 import { InfoTip } from '../components/InfoTip';
 
@@ -236,6 +237,15 @@ export function Strategies() {
     wallet.address,
   );
   const list = useMemo(() => data ?? [], [data]);
+  const [slow, setSlow] = useState(false);
+
+  // Discovery can be slow or impossible while the explorer index is offline.
+  // Say so after a few seconds instead of leaving skeletons up indefinitely.
+  useEffect(() => {
+    if (data || error) return;
+    const id = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(id);
+  }, [data, error]);
 
   const setTab = (tab: CatalogTab) => {
     setParams({ tab }, { replace: true });
@@ -414,8 +424,12 @@ export function Strategies() {
                 <option value="idle">Idle</option>
               </select>
               <span className="spacer" />
-              <span className="live-dot">
-                {loading ? 'Reading chain' : `${filteredContracts.length} of ${list.length} contracts`}
+              <span className={isIndexerDown() && list.length === 0 ? 'live-dot is-warn' : 'live-dot'}>
+                {loading
+                  ? isIndexerDown() ? 'Chain reading · index offline' : 'Reading chain'
+                  : isIndexerDown() && list.length === 0
+                    ? 'Index offline · chain live'
+                    : `${filteredContracts.length} of ${list.length} contracts`}
               </span>
               <button className="chip" onClick={refresh} type="button">
                 Refresh
@@ -426,6 +440,21 @@ export function Strategies() {
               <div className="notice deploy-error" role="alert" style={{ marginBottom: 20 }}>
                 <strong>Could not read the strategy list from RPC</strong>
                 <span>{error}</span>
+              </div>
+            )}
+
+            {slow && !data && !error && (
+              <div className="notice" role="status" style={{ marginBottom: 20 }}>
+                <strong>
+                  {isIndexerDown()
+                    ? 'The explorer index is offline'
+                    : 'The testnet index is not answering'}
+                </strong>
+                <span>
+                  The chain node answers, but the explorer index that lists registered contracts does not.
+                  Bots you deployed in this browser still appear below once their contracts are read. Retry in a
+                  moment — nothing is lost.
+                </span>
               </div>
             )}
 
@@ -444,20 +473,40 @@ export function Strategies() {
 
             {!loading && list.length === 0 && (
               <div className="empty" style={{ margin: '30px auto' }}>
-                <h3>No active strategy contracts discovered</h3>
-                <p>
-                  This view lists contracts whose source can be read back from the chain. A bot that exists only
-                  in this browser&rsquo;s local record — for example an unarmed deployment — still appears in your
-                  portfolio.
-                </p>
-                <p>
-                  If you just deployed, give the node a minute and press Refresh: the indexer and the log scan both
-                  lag the finalized block slightly.
-                </p>
+                <h3>
+                  {isIndexerDown()
+                    ? 'The explorer index is offline'
+                    : 'No active strategy contracts discovered'}
+                </h3>
+                {isIndexerDown() ? (
+                  <>
+                    <p>
+                      The chain node answers — blocks, balances and contract reads all work — but the explorer
+                      index that lists registrations is not responding right now. This is the network&rsquo;s
+                      index, not a failed deployment.
+                    </p>
+                    <p>
+                      Bots deployed from this browser still load from their contracts. Everyone else&rsquo;s will
+                      reappear as soon as the index answers again.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      This view lists contracts whose source can be read back from the chain. A bot that exists
+                      only in this browser&rsquo;s local record — for example an unarmed deployment — still appears
+                      in your portfolio.
+                    </p>
+                    <p>
+                      If you just deployed, give the node a minute and press Refresh: the indexer and the log scan
+                      both lag the finalized block slightly.
+                    </p>
+                  </>
+                )}
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 8 }}>
-                  <Link className="btn btn-primary" to="/deploy">
-                    Deploy a strategy
-                  </Link>
+                  <button className="btn btn-primary" type="button" onClick={refresh}>
+                    Retry the index
+                  </button>
                   <Link className="btn btn-ghost" to="/portfolio">
                     Open my portfolio
                   </Link>

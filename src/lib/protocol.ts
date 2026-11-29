@@ -1,5 +1,5 @@
 import { loadStrategies, type LiveStrategy } from './registry';
-import { getAddressTxs, getHeads, NATIVE, STRATA_HUB, toHexAddress } from './rpc';
+import { getAddressTxs, getHeads, isIndexerDown, NATIVE, STRATA_HUB, toHexAddress } from './rpc';
 
 /**
  * One snapshot of protocol state, shared by every page.
@@ -57,6 +57,8 @@ export interface ProtocolSnapshot {
   stats: ProtocolStats;
   /** True when at least one strategy's history was truncated by the index cap. */
   capped: boolean;
+  /** True when this snapshot came from local storage instead of a live read. */
+  stale?: boolean;
 }
 
 function asBig(value: string | undefined | null): bigint {
@@ -206,9 +208,10 @@ function readStoredSnapshot(): ProtocolSnapshot | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ProtocolSnapshot;
     if (!parsed || typeof parsed.at !== 'number' || !Array.isArray(parsed.strategies) || !parsed.stats) return null;
-    // Older than ten minutes is no longer a useful first paint.
-    if (Date.now() - parsed.at > 10 * 60_000) return null;
-    return parsed;
+    // A day-old snapshot is no longer a useful first paint, but anything
+    // younger beats an empty page while the indexer is unreachable.
+    if (Date.now() - parsed.at > 24 * 60 * 60_000) return null;
+    return { ...parsed, stale: true };
   } catch {
     return null;
   }
@@ -237,13 +240,17 @@ export async function loadProtocol(owner?: string): Promise<ProtocolSnapshot> {
     seededFromDisk = true;
     const stored = readStoredSnapshot();
     if (stored) {
-      cached = { at: Date.now(), snapshot: stored };
+      cached = { at: Date.now() - 10_001, snapshot: stored };
       // Refresh behind the first paint; the page keeps the saved values if the
-      // node is still busy.
+      // indexer is still unreachable.
       void refreshProtocol(owner).catch(() => null);
       return stored;
     }
   }
+
+  // While the explorer indexer is known to be down, a cached snapshot is the
+  // honest answer: better one labelled "cached" than an empty page.
+  if (isIndexerDown() && cached) return cached.snapshot;
 
   return refreshProtocol(owner);
 }
@@ -295,10 +302,15 @@ async function buildSnapshot(owner?: string): Promise<ProtocolSnapshot> {
   // proves the index is unreachable and the pages must show a connection
   // error instead of a confident zero.
   if (strategies.length === 0) {
+    // The breaker already knows the index is down; probing it again would only
+    // spend another timeout to learn the same thing.
     const hubHex = toHexAddress(STRATA_HUB).toLowerCase();
-    const probe = await getAddressTxs(hubHex, 1);
+    const probe = isIndexerDown() ? [] : await getAddressTxs(hubHex, 1);
     if (probe.length === 0) {
-      throw new Error('The Asentum explorer index is unreachable, so no contract data could be read.');
+      throw new Error(
+        'The Asentum explorer index is offline, so registered contracts cannot be listed right now. '
+        + 'The chain itself is reachable; this page returns as soon as the index answers again.',
+      );
     }
   }
 
