@@ -2,6 +2,7 @@ import {
   ASEDEX_AMM,
   ASEPAD_FETCH_URL,
   AURAS_AMM,
+  AURAS_INDEXER_FETCH_URL,
   NATIVE_TOKEN,
   toHexAddress,
   viewContract,
@@ -406,10 +407,48 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
     }
   };
 
-  const [aurasPools, seedAsedexPools, indexedTopPools] = await Promise.all([
+  const fetchAurasIndexedVolumes = async (): Promise<
+    Map<string, { volume24hAse: number; swapCount?: number }>
+  > => {
+    const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
+    try {
+      const res = await fetch(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
+      if (!res.ok) return map;
+      const data = await res.json();
+      const pairs = Array.isArray(data?.pairs) ? data.pairs : [];
+      const aurasLower = AURAS_AMM.toLowerCase();
+      const nativeLower = NATIVE_TOKEN.toLowerCase();
+      for (const row of pairs) {
+        if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
+        const poolId = String(row?.chainPoolId || '').trim();
+        if (!poolId) continue;
+        const t0 = String(row?.token0 || '').toLowerCase();
+        const t1 = String(row?.token1 || '').toLowerCase();
+        const rawVol = Number(row?.volume24 ?? 0);
+        const rawPrice = Number(row?.price ?? 0);
+        let volume24hAse = 0;
+        if (t1 === nativeLower && Number.isFinite(rawVol) && rawVol > 0) {
+          volume24hAse = rawVol;
+        } else if (t0 === nativeLower && Number.isFinite(rawVol) && rawVol > 0 && rawPrice > 0) {
+          volume24hAse = rawVol / rawPrice;
+        }
+        const trades24 = Number(row?.trades24 ?? 0);
+        map.set(poolId, {
+          volume24hAse,
+          swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
+        } as unknown as { volume24hAse: number; swapCount?: number });
+      }
+    } catch {
+      // ignore indexer fallback failure
+    }
+    return map;
+  };
+
+  const [aurasPools, seedAsedexPools, indexedTopPools, aurasVolumes] = await Promise.all([
     Promise.all(aurasIds.map((id) => loadPoolOnChain('auras', id))),
     Promise.all(asedexSeedIds.map((id) => loadPoolOnChain('asedex', id))),
     fetchTopTradedIndexedPools(),
+    fetchAurasIndexedVolumes(),
   ]);
 
   const poolMap = new Map<string, MarketPool>();
@@ -424,15 +463,21 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
     if (!p) continue;
     const key = `${p.venue}:${p.id}`;
     const existing = poolMap.get(key);
+    const aurasMeta = p.venue === 'auras' ? aurasVolumes.get(p.id) : undefined;
     if (existing) {
       poolMap.set(key, {
         ...p,
-        volume24hAse: existing.volume24hAse ?? p.volume24hAse,
+        volume24hAse: existing.volume24hAse ?? aurasMeta?.volume24hAse ?? p.volume24hAse,
+        swapCount: existing.swapCount ?? (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
         tvlUsd: existing.tvlUsd ?? p.tvlUsd,
         updatedAt: existing.updatedAt ?? p.updatedAt,
       });
     } else {
-      poolMap.set(key, p);
+      poolMap.set(key, {
+        ...p,
+        volume24hAse: aurasMeta?.volume24hAse ?? p.volume24hAse,
+        swapCount: (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
+      });
     }
   }
 
@@ -452,8 +497,11 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
 
 export async function fetchPoolCandles(ammAddress: string, poolId: string): Promise<CandleBar[]> {
   try {
-    const poolKey = `${toHexAddress(ammAddress)}:${poolId}`;
-    const res = await fetch(`${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(poolKey)}`);
+    const isAuras = toHexAddress(ammAddress).toLowerCase() === AURAS_AMM.toLowerCase();
+    const url = isAuras
+      ? `${AURAS_INDEXER_FETCH_URL}/api/candles?pool=${encodeURIComponent(`auras2-${poolId}`)}&interval=3600&from=${Math.floor(Date.now() / 1000) - 30 * 86400}`
+      : `${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(`${toHexAddress(ammAddress)}:${poolId}`)}`;
+    const res = await fetch(url);
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.candles) ? data.candles : [];
@@ -480,6 +528,31 @@ export async function fetchPoolTrades(
   limit = 30,
 ): Promise<PoolTrade[]> {
   try {
+    const isAuras = toHexAddress(ammAddress).toLowerCase() === AURAS_AMM.toLowerCase();
+    if (isAuras) {
+      const res = await fetch(
+        `${AURAS_INDEXER_FETCH_URL}/api/trades?pool=${encodeURIComponent(`auras2-${poolId}`)}&limit=${limit}`,
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const list = Array.isArray(data?.trades) ? data.trades : [];
+      return list.map((t: Record<string, unknown>) => {
+        const parsedTs = typeof t.ts === 'string' ? Date.parse(t.ts) : Number(t.ts || 0);
+        const sizeQuote = Number(t.sizeQuote ?? 0);
+        const aseWei = Number.isFinite(sizeQuote) && sizeQuote > 0 ? String(Math.round(sizeQuote * 1e18)) : '0';
+        return {
+          trader: String(t.trader || ''),
+          side: t.side === 'sell' ? 'sell' : 'buy',
+          amountInWei: safeParseWeiString(t.amountIn as string | number | undefined),
+          amountOutWei: safeParseWeiString(t.amountOut as string | number | undefined),
+          aseWei,
+          aseAmount: Number.isFinite(sizeQuote) ? sizeQuote : 0,
+          tx: String(t.txHash || t.tx || ''),
+          block: Number(t.block || 0),
+          ts: Number.isFinite(parsedTs) ? parsedTs : 0,
+        };
+      });
+    }
     const poolKey = `${toHexAddress(ammAddress)}:${poolId}`;
     const res = await fetch(
       `${ASEPAD_FETCH_URL}/api/trades?pool=${encodeURIComponent(poolKey)}&limit=${limit}`,

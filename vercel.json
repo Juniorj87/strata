@@ -20,6 +20,7 @@
   "rewrites": [
     { "source": "/api/explorer/:path*", "destination": "https://explorer.asentum.com/api/:path*" },
     { "source": "/api/asepad/:path*", "destination": "https://api.asepad.fun/:path*" },
+    { "source": "/api/auras/:path*", "destination": "https://auras.asentum.com/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

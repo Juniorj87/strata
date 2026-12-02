@@ -16,6 +16,11 @@ export default defineConfig(() => {
       changeOrigin: true,
       rewrite: (p: string) => p.replace(/^\/api\/asepad/, ''),
     },
+    '/api/auras': {
+      target: 'https://auras.asentum.com',
+      changeOrigin: true,
+      rewrite: (p: string) => p.replace(/^\/api\/auras/, ''),
+    },
   };
   return {
     plugins: [
