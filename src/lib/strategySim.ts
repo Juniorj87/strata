@@ -1,4 +1,6 @@
-import type { Candle } from './marketData';
+import type { CandleBar } from './venues';
+
+type Candle = CandleBar;
 
 export interface ChartPriceOverlay {
   price: number;

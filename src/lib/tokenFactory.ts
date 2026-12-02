@@ -1,8 +1,12 @@
-import type { AsentumClient } from '@asentum/connect';
-import { chainStorageKey } from './network';
+import {
+  AsentumProvider,
+  toHexAddress,
+  viewContract,
+  waitForConfirmation,
+} from './asentum';
 
 /**
- * ARC-20 token deployment on Asentum.
+ * ARC-20 token deployment on Asentum — ported from the previous Strata client.
  *
  * Asentum has no protocol-level token factory: a token is a JavaScript
  * contract. This module deploys the ARC-20 interface from the published
@@ -123,7 +127,7 @@ export interface Arc20Deployment {
   initTxHash: string;
 }
 
-const DRAFT_KEY = chainStorageKey('strata:token_draft_v1');
+const DRAFT_KEY = 'strata:token_draft_v1';
 
 export interface TokenDraft {
   address: string;
@@ -135,24 +139,59 @@ export interface TokenDraft {
   status: 'deployed' | 'initialised';
 }
 
+/**
+ * A draft is resumed later and its address is the contract that `init` is sent
+ * to, so a stored value that no longer looks like a deployment is discarded
+ * instead of being replayed.
+ */
 export function loadTokenDraft(): TokenDraft | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TokenDraft;
-    return parsed && typeof parsed.address === 'string' ? parsed : null;
+    if (!parsed || typeof parsed.address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(parsed.address)) {
+      return null;
+    }
+    if (!parsed.params || typeof parsed.params !== 'object') return null;
+    let supply: bigint;
+    try {
+      supply = BigInt(String(parsed.params.supplyRaw));
+    } catch {
+      return null;
+    }
+    if (supply <= 0n) return null;
+    if (
+      !Number.isInteger(parsed.params.decimals) ||
+      parsed.params.decimals < 0 ||
+      parsed.params.decimals > 18
+    ) {
+      return null;
+    }
+    if (typeof parsed.params.name !== 'string' || typeof parsed.params.symbol !== 'string') return null;
+    if (typeof parsed.deployTxHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(parsed.deployTxHash)) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
 export function saveTokenDraft(draft: TokenDraft): void {
-  try { window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* storage unavailable */ }
+  try {
+    window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export function clearTokenDraft(): void {
-  try { window.localStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable */ }
+  try {
+    window.localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function normalizeParams(params: Arc20Params): Arc20Params {
@@ -166,52 +205,76 @@ function normalizeParams(params: Arc20Params): Arc20Params {
     throw new Error('Decimals must be a whole number between 0 and 18.');
   }
   let supply: bigint;
-  try { supply = BigInt(params.supplyRaw); } catch { throw new Error('Supply is not a valid integer.'); }
+  try {
+    supply = BigInt(params.supplyRaw);
+  } catch {
+    throw new Error('Supply is not a valid integer.');
+  }
   if (supply <= 0n) throw new Error('Supply must be greater than zero.');
   return { name, symbol, decimals: params.decimals, supplyRaw: supply.toString() };
 }
 
 /** Deploy the contract only. Recoverable on its own if `init` fails. */
 export async function deployArc20(
-  client: AsentumClient,
+  provider: AsentumProvider,
   params: Arc20Params,
   onStage?: (stage: string) => void,
 ): Promise<{ address: string; txHash: string }> {
   normalizeParams(params);
   onStage?.('Confirm the token contract deployment in your wallet');
-  const { txHash, contractAddress } = await client.deploy(ARC20_SOURCE);
-  if (!/^0x[0-9a-fA-F]{40}$/.test(contractAddress)) {
-    throw new Error('The wallet returned no contract address for the deployment.');
-  }
-  onStage?.('Waiting for the deployment to confirm…');
-  const receipt = await client.waitReceipt(txHash, 180_000).catch(() => null);
+  const { txHash, contractAddress } = await provider.deployContract({ source: ARC20_SOURCE });
+  const receipt = await waitForConfirmation(txHash).catch(() => null);
   if (receipt && !receipt.success) {
     throw new Error('The token contract deployment reverted on chain. No token was created.');
   }
-  return { address: contractAddress.toLowerCase(), txHash };
+  const raw = contractAddress || receipt?.recipient || '';
+  const address = toHexAddress(raw);
+  if (!address) {
+    throw new Error('The wallet returned no contract address for the deployment.');
+  }
+  onStage?.('Deployment confirmed.');
+  return { address, txHash };
 }
 
 /** Initialise a deployed contract and mint the fixed supply to its deployer. */
 export async function initArc20(
-  client: AsentumClient,
+  provider: AsentumProvider,
   address: string,
   params: Arc20Params,
   onStage?: (stage: string) => void,
 ): Promise<string> {
   const clean = normalizeParams(params);
+  // `init` mints the whole supply to whoever calls it first, and the Asentum
+  // runtime exposes no deployer identity, so a third party can initialise a
+  // fresh contract before its deployer does (see H-1 in security-audit/).
+  // Reading the state before the wallet prompt turns that race into a clear
+  // error instead of a reverted transaction the user cannot explain.
+  let existingName = '';
+  try {
+    const current = await viewContract<unknown>(address, 'name', []);
+    existingName = typeof current === 'string' ? current.trim() : String(current ?? '');
+  } catch {
+    // A failed read must not block a legitimate initialisation: `init` is
+    // guarded on chain and reverts if the contract already has a name.
+  }
+  if (existingName) {
+    throw new Error(
+      `This contract is already initialised as "${existingName}". Either an earlier init() of yours landed, or another account called it first and owns the supply. Verify totalSupply and your balance on the explorer before doing anything else; if the supply is not yours, deploy a new token instead of funding this address.`,
+    );
+  }
   onStage?.('Confirm the token initialisation in your wallet');
-  const hash = await client.call(address, 'init', [
-    clean.name,
-    clean.symbol,
-    clean.decimals,
-    clean.supplyRaw,
-  ]);
+  const res = await provider.callContract({
+    to: address,
+    method: 'init',
+    args: [clean.name, clean.symbol, String(clean.decimals), clean.supplyRaw],
+    gasLimit: '1200000',
+  });
   onStage?.('Waiting for initialisation to confirm…');
-  const receipt = await client.waitReceipt(hash, 180_000);
+  const receipt = await waitForConfirmation(res.txHash);
   if (!receipt.success) {
     throw new Error('Initialisation reverted. The contract exists but has no supply; retry initialisation.');
   }
-  return hash;
+  return res.txHash;
 }
 
 export interface Arc20Verification {
@@ -224,16 +287,16 @@ export interface Arc20Verification {
 
 /** Read the token back from chain state after creation. */
 export async function verifyArc20(
-  client: AsentumClient,
   address: string,
-  ownerHex: string,
+  ownerAddress: string,
 ): Promise<Arc20Verification> {
+  const ownerHex = toHexAddress(ownerAddress);
   const [name, symbol, decimals, totalSupply, deployerBalance] = await Promise.all([
-    client.view<unknown>(address, 'name', []).then(String),
-    client.view<unknown>(address, 'symbol', []).then(String),
-    client.view<unknown>(address, 'decimals', []).then(String),
-    client.view<unknown>(address, 'totalSupply', []).then(String),
-    client.view<unknown>(address, 'balanceOf', [ownerHex]).then(String),
+    viewContract<unknown>(address, 'name', []).then((v) => String(v ?? '')),
+    viewContract<unknown>(address, 'symbol', []).then((v) => String(v ?? '')),
+    viewContract<unknown>(address, 'decimals', []).then((v) => String(v ?? '0')),
+    viewContract<unknown>(address, 'totalSupply', []).then((v) => String(v ?? '0')),
+    viewContract<unknown>(address, 'balanceOf', [ownerHex]).then((v) => String(v ?? '0')),
   ]);
   return { name, symbol, decimals, totalSupply, deployerBalance };
 }

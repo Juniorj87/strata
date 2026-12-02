@@ -1,24 +1,60 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv } from 'vite'
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import fs from 'fs';
+import path from 'path';
+import {defineConfig} from 'vite';
 
-// The Asentum explorer API does not send CORS headers, so the browser cannot
-// reach it directly. Both dev (here) and production (vercel.json) expose a
-// same-origin proxy at /api/explorer that forwards to explorer.asentum.com/api.
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const explorerTarget = (env.VITE_EXPLORER_URL || 'https://explorer.asentum.com').replace(/\/+$/, '');
+export default defineConfig(() => {
   const explorerProxy = {
     '/api/explorer': {
-      target: explorerTarget,
+      target: 'https://explorer.asentum.com',
       changeOrigin: true,
-      rewrite: (path: string) => path.replace(/^\/api\/explorer/, '/api'),
+      rewrite: (p: string) => p.replace(/^\/api\/explorer/, '/api'),
     },
   };
   return {
-    plugins: [react()],
-    // The project lives on a Windows drive mounted into WSL, where inotify does
-    // not fire; without polling the dev server keeps serving the pre-edit code.
-    server: { proxy: explorerProxy, watch: { usePolling: true, interval: 300 } },
-    preview: { proxy: explorerProxy },
+    plugins: [
+      react(),
+      tailwindcss(),
+      // Copies src/assets into dist/ so root-relative URLs like
+      // "/src/assets/images/..." (e.g. generate_image output) still resolve
+      // in production builds. Do not remove.
+      {
+        name: 'copy-unbundled-src-assets',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distAssets = path.resolve(distDir, 'src/assets');
+          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
+            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+        },
+      },
+    ],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, '.'),
+      },
+    },
+    server: {
+      proxy: explorerProxy,
+      // HMR is disabled in AI Studio via DISABLE_HMR env var.
+      // Do not modify—file watching is disabled to prevent flickering during agent edits.
+      hmr: process.env.DISABLE_HMR !== 'true',
+      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
+      // The project also lives on a Windows drive mounted into WSL, where native
+      // inotify does not fire, so polling is required for edits to reach the browser.
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : { usePolling: true, interval: 300 },
+    },
+    preview: {
+      proxy: explorerProxy,
+    },
   };
 });

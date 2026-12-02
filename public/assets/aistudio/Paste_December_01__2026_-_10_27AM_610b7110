@@ -1,0 +1,1234 @@
+# STRATA — ZERO-TO-PRODUCTION PRODUCT CREATION
+## Complete new website + complete new trading application
+### Asentum Blockchain Testnet
+
+---
+
+# 0. YOUR MISSION
+
+You are not redesigning an existing website.
+
+You are not improving an existing dashboard.
+
+You are not rearranging existing components.
+
+You are not applying a new theme to an existing interface.
+
+**YOU ARE CREATING AN ENTIRELY NEW PRODUCT FROM ABSOLUTE ZERO.**
+
+The project name is STRATA.
+
+STRATA is an automated algorithmic trading platform built on the Asentum blockchain.
+
+Your mission is to create two independent but connected products:
+
+1. STRATA WEBSITE — the public marketing and product presentation website.
+2. STRATA APP — the actual trading application where users connect wallets, create strategies, deploy automated trading contracts and manage their trading activity.
+
+Both products must be designed, architected and implemented from scratch.
+
+The result must look and feel like a professionally designed international Web3 product.
+
+Do not reuse the previous site's visual composition, layout, page structure, components or design decisions.
+
+Do not reproduce the old technical dashboard.
+
+You may inspect the existing project, archives and documentation exclusively to discover existing functionality, integrations, protocol addresses, contract interfaces and working business logic.
+
+Treat the existing implementation as a technical source of information, NOT as a design template.
+
+Create the new project in a clean directory.
+
+---
+
+# 1. PRODUCT IDENTITY
+
+## What is STRATA?
+
+STRATA is a platform that allows users to create and automate cryptocurrency trading strategies on the Asentum blockchain.
+
+Users choose how they want to trade, configure their strategy, allocate funds and deploy it.
+
+After deployment, the Asentum network executes the scheduled strategy logic on-chain.
+
+Users do not need to maintain a trading bot on their computer or rent a VPS to keep the strategy running.
+
+STRATA makes automated trading accessible through a simple visual interface.
+
+## Main product promise
+
+CREATE YOUR STRATEGY.
+DEPLOY IT.
+LET THE NETWORK EXECUTE IT.
+
+The product must communicate this concept consistently.
+
+## Target audience
+
+Design for three audiences:
+
+**1. Regular crypto users**
+
+People who want to automate buying and selling without programming.
+
+**2. Active traders**
+
+People who want to configure DCA, Grid, TWAP and other trading strategies.
+
+**3. Advanced users and developers**
+
+People who want complete control over strategy parameters and the ability to create custom JavaScript contracts.
+
+The regular user experience must be the default.
+
+Advanced functionality must remain available without overwhelming beginners.
+
+---
+
+# PART I — PRODUCT RESEARCH
+
+# 2. INVESTIGATE THE COMPLETE EXISTING FUNCTIONALITY
+
+Before creating the new implementation, conduct a technical and product discovery process.
+
+Inspect:
+
+- The previous STRATA project directory.
+- Available ZIP archives.
+- Existing source files.
+- Existing documentation.
+- Previous deployment configuration.
+- Existing contract implementations.
+- Available strategy templates.
+- Existing integrations.
+- Asentum SDK and documentation.
+- Cron Registry interfaces.
+- Auras AMM interfaces.
+- AseDex integration.
+- Existing wallet connection implementation.
+- Existing transaction handling.
+
+Official resources:
+
+https://stratadex.site/
+https://www.asentum.com/
+https://www.asentum.com/docs
+https://www.asentum.com/docs/guides/scheduled-calls
+https://www.asentum.com/standards
+
+Investigate the actual deployed network capabilities.
+
+Build a functional inventory containing:
+
+- Existing user-facing features.
+- Existing trading strategies.
+- Actual contract capabilities.
+- Existing integrations.
+- Supported transactions.
+- Existing data sources.
+- Known limitations.
+- Functions that are incomplete or not yet supported.
+
+Preserve the real product capabilities in the new implementation.
+
+Do not blindly reproduce previous assumptions or unsupported functionality.
+
+Where the current STRATA source code implements additional working features, include them in the new application.
+
+Where a feature is only a proposal or mockup, do not present it as operational.
+
+After discovery, proceed with the new product independently.
+
+Do not ask for permission after every decision.
+
+---
+
+# PART II — PUBLIC WEBSITE
+
+# 3. WEBSITE PHILOSOPHY
+
+The public website has ONE primary job:
+
+**Explain STRATA to a new visitor and convince them to open the application.**
+
+It is not a blockchain explorer.
+
+It is not a developer documentation portal.
+
+It is not a trading terminal.
+
+It is not a technical architecture presentation.
+
+A person who has never heard about Asentum must understand STRATA within seconds.
+
+The website should explain the product in normal human language.
+
+Never assume the visitor understands:
+- Smart contracts.
+- Cron Registry.
+- TWAP accumulators.
+- BLAKE3.
+- Gas escrow.
+- JavaScript VM.
+- Contract execution.
+
+These are technical implementation details, not marketing headlines.
+
+## 4. PUBLIC WEBSITE NAVIGATION
+
+Keep the navigation extremely simple.
+
+Left:
+- STRATA logo.
+
+Center:
+- How It Works
+- Strategies
+- Why STRATA
+
+Right:
+- Documentation
+- Launch App
+
+The Launch App button must be the most prominent action.
+
+Do not create a large navigation with numerous technical sections.
+
+## 5. HOMEPAGE — HERO
+
+Create a visually exceptional first screen.
+
+The page should feel like a premium Web3 product.
+
+Example direction:
+
+STRATA
+
+# Automate your trading.
+# Take control of your strategy.
+
+Create automated trading strategies on Asentum. Choose your trading rules, set your limits and let the network execute your strategy.
+
+Primary button:
+**Launch App**
+
+Secondary button:
+Explore Strategies
+
+A small contextual label can indicate:
+Built on Asentum Testnet.
+
+### Hero visual
+
+Create one original, attractive visual composition.
+
+It must communicate automated trading in an understandable way.
+
+Possible concept:
+
+A single large visual showing a strategy operating independently:
+
+- A trading strategy.
+- A market.
+- An automated execution path.
+- A completed transaction.
+
+Use a clean, premium, editorial visual style.
+
+Do not display source code.
+
+Do not display simulated JavaScript contracts.
+
+Do not show fake transactions.
+
+Do not use random token logos floating around.
+
+Do not show T+1, T+2, T+3 timelines without a clear explanation.
+
+The visual should be immediately understandable even to someone unfamiliar with blockchain.
+
+## 6. SECTION — HOW STRATA WORKS
+
+Explain the entire product in three simple steps.
+
+### STEP 01 — Choose your strategy
+
+Choose how you want to trade.
+
+Examples:
+- Buy gradually over time.
+- Buy and sell within a price range.
+- Split a large order into smaller trades.
+- React to market movements.
+
+### STEP 02 — Set your rules
+
+Choose your trading pair, amount, frequency and conditions.
+
+You remain in control of the strategy parameters.
+
+### STEP 03 — Let Asentum execute
+
+Deploy your strategy and let the network execute it according to its schedule.
+
+You can monitor activity and manage your strategy from STRATA.
+
+Use three large, visually distinct sections.
+
+Do not show code snippets.
+
+Do not show technical diagrams.
+
+Do not use complicated architecture illustrations.
+
+## 7. SECTION — STRATEGIES
+
+Explain the available strategy types through simple visual examples.
+
+### DCA
+
+Buy or sell a selected asset gradually over time instead of executing the entire amount at once.
+
+### GRID
+
+Automatically trade within a configured price range using multiple price levels.
+
+### TWAP
+
+Divide a large order into smaller scheduled executions.
+
+### MOMENTUM
+
+React to configured market movement conditions.
+
+### MEAN REVERSION
+
+Execute according to configured price deviations from a reference value.
+
+Additional supported strategies can include:
+- Take Profit.
+- Stop Loss.
+- Risk Managed.
+- Scale Orders.
+- Custom Strategies.
+
+Only advertise a strategy as deployable if its actual implementation is available.
+
+Each strategy should have:
+- Name.
+- One-sentence explanation.
+- Simple visual representation.
+- Explore or Create action.
+
+No technical code.
+
+No tiny charts.
+
+No complex terminology.
+
+## 8. SECTION — WHY STRATA
+
+Explain the advantages in plain language.
+
+### Automated execution
+
+Your strategy can continue operating while your computer is turned off.
+
+### Your wallet, your control
+
+You authorize transactions and manage your funds through your wallet.
+
+### Transparent strategies
+
+Strategy source and supported execution information can be inspected.
+
+### Flexible trading rules
+
+Choose the strategy and configure it according to your objectives.
+
+### Built on Asentum
+
+Use native on-chain execution on the Asentum network.
+
+Avoid exaggerated claims and guaranteed profit promises.
+
+## 9. SECTION — SUPPORTED MARKETS
+
+Present the available trading ecosystem.
+
+Explain that STRATA connects trading strategies with supported Asentum liquidity venues.
+
+Show Auras and other genuinely supported venues.
+
+Do not turn this section into a DexTools terminal.
+
+Use a clean presentation:
+- Venue name.
+- Short description.
+- Supported functionality.
+- Link to the application.
+
+## 10. FINAL CTA
+
+Large, simple section:
+
+# Your strategy.
+# Your rules.
+# Automated by the network.
+
+Create your first automated trading strategy.
+
+Button: Launch STRATA
+
+## 11. FOOTER
+
+Include:
+- STRATA.
+- App.
+- Strategies.
+- Documentation.
+- Developer.
+- Asentum.
+- GitHub, if available.
+- Community links, if official.
+- Testnet disclaimer.
+- Risk disclosure.
+
+Keep the footer clean.
+
+---
+
+# PART III — STRATA APP
+
+# 12. APPLICATION PHILOSOPHY
+
+The application is a separate product from the marketing website.
+
+When users click Launch App, they enter the actual trading workspace.
+
+The application must be simple to understand, but powerful underneath.
+
+Think of a premium financial application, not a developer console.
+
+The default user experience must be understandable without blockchain development knowledge.
+
+The advanced functionality should be available when needed.
+
+## 13. APP NAVIGATION
+
+Create a completely new navigation system.
+
+Main navigation:
+
+- Overview
+- Strategies
+- My Strategies
+- Markets
+- Activity
+
+Primary action:
+
+**Create Strategy**
+
+Additional navigation:
+
+- Analytics
+- Developer
+- Documentation
+- Settings
+
+Do not expose every protocol tool in the main navigation.
+
+Do not create a separate menu item for every internal blockchain operation.
+
+## 14. APP OVERVIEW
+
+The Overview page is the user's personal trading workspace.
+
+Its purpose is to answer:
+
+- How much capital do I have allocated?
+- How many strategies are running?
+- What is happening with my strategies?
+- What actions can I take?
+
+### Top section
+
+A clean page title:
+
+Your trading overview
+
+A short supporting sentence.
+
+Wallet connection status.
+
+Create Strategy button.
+
+### Main portfolio area
+
+Display:
+- Total portfolio value, only if reliably calculable.
+- Allocated trading capital.
+- Available capital.
+- Active strategies.
+
+Use a large, elegant financial layout.
+
+Do not place every metric in a separate small card.
+
+### Strategy activity
+
+Show the user's current strategies.
+
+Each strategy should display:
+- Name.
+- Trading pair.
+- Strategy type.
+- Current status.
+- Allocated amount.
+- Latest execution.
+- Next execution, where applicable.
+
+### Market section
+
+Show a small selection of supported markets.
+
+Display actual prices and data sources.
+
+### Recent activity
+
+Show a small number of recent operations with a View All action.
+
+### Empty wallet state
+
+If no wallet is connected, do not display a broken or empty dashboard.
+
+Show an attractive onboarding state:
+
+Welcome to STRATA.
+
+Connect your Asentum wallet to create and manage automated trading strategies.
+
+Button: Connect Wallet.
+
+Explain briefly what happens after connection.
+
+---
+
+# 15. STRATEGY EXPLORER
+
+This is the main place where users discover what they can automate.
+
+Create a beautiful strategy catalog.
+
+Do not make it look like a technical template registry.
+
+Each strategy should be presented as a visual product.
+
+Categories:
+
+- Accumulation
+- Grid Trading
+- Time-Based Trading
+- Market Signals
+- Risk Management
+- Advanced
+
+Each strategy should have a visual composition and simple description.
+
+Example:
+
+DCA
+
+Build your position gradually with scheduled purchases.
+
+GRID
+
+Trade price movements within your selected range.
+
+TWAP
+
+Execute large orders in smaller portions over time.
+
+MOMENTUM
+
+Respond to configured market movement signals.
+
+MEAN REVERSION
+
+Trade based on configured deviations from a reference price.
+
+Each item has one clear action:
+
+Create Strategy.
+
+Detailed technical documentation is available on the strategy detail page, not on the catalog.
+
+---
+
+# 16. STRATEGY CREATION
+
+Create an exceptionally clear strategy creation experience.
+
+This is one of the most important parts of STRATA.
+
+Do not show a giant technical form.
+
+Use a guided workflow.
+
+### Step 1 — Select strategy
+
+Choose a strategy.
+
+Explain how it works in simple language.
+
+### Step 2 — Choose trading pair
+
+Select the assets and supported market.
+
+Show actual balances and available liquidity.
+
+### Step 3 — Configure rules
+
+Show the settings relevant to the chosen strategy only.
+
+Examples:
+- Amount.
+- Frequency.
+- Price range.
+- Number of grid levels.
+- Target price.
+- Stop condition.
+- Maximum execution amount.
+
+Use visual controls where appropriate.
+
+### Step 4 — Set capital
+
+Clearly separate:
+- Trading capital.
+- Gas escrow.
+
+Explain both.
+
+### Step 5 — Review
+
+Show a human-readable summary:
+
+You are creating a DCA strategy.
+
+Asset: ...
+Trading amount: ...
+Frequency: ...
+Maximum executions: ...
+Trading venue: ...
+Gas allocation: ...
+
+Show risk information.
+
+### Step 6 — Deploy
+
+Request the necessary wallet signatures.
+
+Show the real transaction progress.
+
+After deployment, show:
+- Strategy created.
+- Contract address.
+- Strategy identifier.
+- Current status.
+- Next execution, if scheduled.
+
+Offer View Strategy.
+
+Never show successful deployment before confirmation.
+
+---
+
+# 17. MY STRATEGIES
+
+This is the user's strategy management area.
+
+Display strategies in a clean and visually attractive list.
+
+Filters:
+- All.
+- Active.
+- Scheduled.
+- Paused, only if supported.
+- Completed.
+- Failed.
+
+Each strategy should have a clear status.
+
+The detailed strategy page should include:
+
+### Overview
+- Strategy name.
+- Type.
+- Pair.
+- Capital.
+- Status.
+- Last execution.
+- Next execution.
+
+### Performance
+- Realized PnL.
+- Unrealized PnL, if accurately calculable.
+- Executed volume.
+- Gas expenditure.
+- Execution count.
+
+### Trading activity
+- Executed transactions.
+- Execution results.
+- Timestamps.
+- Transaction links.
+
+### Configuration
+- Trading rules.
+- Parameters.
+- Selected venue.
+- Execution schedule.
+
+### Management
+- Cancel strategy.
+- Withdraw available funds.
+- Reclaim unused gas escrow.
+- Other controls only where actually supported.
+
+### Advanced information
+
+Place contract source, hash verification, Cron Registry details and low-level execution logs in an expandable Advanced Details section.
+
+Do not put them at the top of the page.
+
+---
+
+# 18. MARKETS
+
+Create a simple market discovery experience.
+
+Users should be able to:
+- Search supported assets.
+- Explore trading pairs.
+- View current prices.
+- Inspect liquidity.
+- View supported AMM venues.
+- Select a market for strategy creation.
+
+Use real Asentum data.
+
+Do not add unrelated market information.
+
+## 19. SWAP
+
+Provide a separate simple spot swap experience.
+
+Users can:
+- Select input token.
+- Select output token.
+- Enter amount.
+- Review estimated output.
+- Review slippage.
+- Select a supported venue.
+- Review fees.
+- Sign and submit.
+
+Show actual transaction status.
+
+Do not claim that cross-venue routing exists unless it is genuinely implemented.
+
+## 20. ACTIVITY
+
+Provide a clean transaction history.
+
+Show:
+- Strategy creation.
+- Trading executions.
+- Swaps.
+- Cancellation.
+- Withdrawals.
+- Failed transactions.
+
+Use understandable labels.
+
+Technical hashes and block details should be available on expansion.
+
+## 21. ANALYTICS
+
+Build an optional analytics area for users who want more detail.
+
+Include:
+- Capital allocation.
+- Strategy distribution.
+- Trading volume.
+- Realized PnL.
+- Execution history.
+- Gas expenditure.
+- Strategy comparison.
+
+Use a small number of high-quality visualizations.
+
+Never fabricate data.
+
+Show an empty state when there is insufficient history.
+
+---
+
+# PART IV — ADVANCED EXPERIENCE
+
+# 22. DEVELOPER CENTER
+
+Create a separate advanced environment.
+
+This is where technical users can work with the full strategy infrastructure.
+
+Include:
+
+- JavaScript strategy editor.
+- Syntax highlighting.
+- Contract source preview.
+- Template library.
+- API documentation.
+- Contract validation.
+- BLAKE3 source verification.
+- Deployment details.
+- Cron Registry details.
+- Execution logs.
+- Contract events.
+- Error information.
+
+Do not make this the default application experience.
+
+## 23. CUSTOM STRATEGIES
+
+Allow advanced users to write their own JavaScript strategy contracts.
+
+Provide:
+- Editor.
+- Syntax validation.
+- Configuration.
+- Supported API documentation.
+- Storage interface.
+- Scheduling interface.
+- AMM interaction examples.
+- Source publication.
+- Deployment.
+
+Use the actual Asentum JavaScript execution environment.
+
+Never execute arbitrary user code in an insecure backend or browser environment.
+
+---
+
+# PART V — ACTUAL BLOCKCHAIN FUNCTIONALITY
+
+# 24. ASENTUM NETWORK
+
+Build against the actual Asentum testnet.
+
+Known network identity:
+- Chain ID: 1423.
+- Native asset: ASE.
+- Native account format: ase1.
+- Post-quantum ML-DSA-65 signing.
+- Target block time: approximately 2 seconds.
+
+The network is currently a testnet.
+
+Display this accurately throughout the product.
+
+Use the native supported Asentum wallet and SDK.
+
+Do not assume that EVM compatibility means EVM wallets can sign native Asentum transactions.
+
+Use actual documentation and tested integration interfaces.
+
+# 25. ON-CHAIN STRATEGY EXECUTION
+
+The core product must retain the real STRATA architecture.
+
+Strategies execute through the Asentum protocol-level Cron Registry.
+
+The application must support the actual scheduling interface and execution lifecycle.
+
+Verify the current canonical contract interface and SDK.
+
+Important: do not invent a global `cron` API or other contract functions. Follow the actual current protocol documentation.
+
+Implement:
+- Strategy deployment.
+- Strategy initialization.
+- Job registration.
+- Execution scheduling.
+- Execution monitoring.
+- Job cancellation.
+- Gas escrow accounting.
+- Refund handling.
+- Transaction history.
+- Source verification.
+
+Respect the actual protocol's supported intervals and gas limits.
+
+Do not confuse scheduled execution with guaranteed successful trading.
+
+# 26. AMM INTEGRATIONS
+
+### Auras
+
+Use Auras as the primary native AMM integration.
+
+Support actual available capabilities:
+- Market discovery.
+- Pool information.
+- Price information.
+- TWAP data.
+- Liquidity.
+- Swaps.
+- Execution.
+
+### AseDex
+
+Investigate its actual current relationship to AsePad and its deployed trading interfaces.
+
+Integrate only confirmed capabilities.
+
+Create reusable adapters for trading venues.
+
+Do not invent liquidity or route support.
+
+# 27. FINANCIAL ACCOUNTING
+
+Keep two separate accounting systems.
+
+TRADING CAPITAL:
+- Allocated capital.
+- Available capital.
+- Reserved capital.
+- Executed volume.
+- Remaining funds.
+- Withdrawable funds.
+
+GAS ESCROW:
+- Initial deposit.
+- Gas consumed.
+- Remaining escrow.
+- Refundable amount.
+
+Never combine these into one balance.
+
+# 28. SECURITY
+
+Implement:
+- Wallet-based authorization.
+- Explicit transaction approval.
+- Balance validation.
+- Slippage protection.
+- Minimum output validation.
+- Gas sufficiency checks.
+- Safe cancellation.
+- Safe withdrawal.
+- Contract parameter validation.
+- Transaction status monitoring.
+
+Never request private keys or recovery phrases.
+
+Never claim a transaction succeeded before chain confirmation.
+
+---
+
+# PART VI — DESIGN AND BRAND IDENTITY
+
+# 29. CREATIVE DIRECTION
+
+This project needs a completely new visual identity.
+
+Do not use the old STRATA design as a starting point.
+
+Do not recreate the old layout.
+
+Do not simply make the previous interface brighter, darker, larger or more colorful.
+
+Develop a new visual concept.
+
+Use Atlas.haus as a reference for clarity of product communication and the relationship between public presentation and actual product.
+
+Use premium financial and Web3 products as references for quality.
+
+The design must be original.
+
+## 30. PUBLIC WEBSITE DESIGN
+
+The public website should feel:
+- Premium.
+- Clear.
+- Confident.
+- Modern.
+- Approachable.
+- Minimal.
+- Recognizable.
+
+Large typography.
+
+Beautiful spacing.
+
+Strong visual composition.
+
+A clear message.
+
+One primary CTA.
+
+Do not make the marketing page look like a dashboard.
+
+Do not put charts, trading terminals, code samples or technical metrics in the hero.
+
+## 31. APPLICATION DESIGN
+
+The app should feel like a premium financial application.
+
+Use:
+- Clear navigation.
+- Large readable values.
+- Comfortable spacing.
+- Strong visual hierarchy.
+- Beautiful strategy cards.
+- Carefully designed forms.
+- Professional charts.
+- Consistent interaction patterns.
+
+Avoid:
+- Dense technical panels.
+- Tiny text.
+- Endless cards.
+- Too many borders.
+- Excessive icons.
+- Unnecessary badges.
+- Random gradients.
+- Neon everywhere.
+- Decorative information.
+
+Do not add effects as a substitute for good design.
+
+Design the entire composition before implementing individual components.
+
+## 32. ORIGINAL GRAPHICS
+
+Create original graphics that help users understand the product.
+
+Examples:
+- A visual representation of automated buying.
+- A simple Grid trading illustration.
+- A DCA accumulation illustration.
+- A strategy execution concept.
+- Original branded artwork.
+
+Graphics must explain the product, not simply decorate the screen.
+
+Do not use random floating tokens or meaningless T+1/T+2 timelines.
+
+Do not display code as artwork.
+
+---
+
+# PART VII — TECHNICAL IMPLEMENTATION
+
+# 33. PROJECT ARCHITECTURE
+
+Create a clean, modular codebase.
+
+Separate:
+
+- Marketing website.
+- Trading application.
+- Shared design system.
+- Wallet integration.
+- Blockchain integration.
+- Strategy engine.
+- Market data.
+- Trading venue adapters.
+- Transaction monitoring.
+- Analytics.
+- Developer tools.
+
+Use a suitable modern stack, preferably:
+- React.
+- TypeScript.
+- Next.js or Vite, selected according to deployment requirements.
+- Tailwind CSS or an equivalent styling system.
+- Reusable design components.
+- Professional charting.
+- Lightweight animation only where useful.
+- Official Asentum SDK and wallet integration.
+
+Keep the architecture deployable on Vercel where possible.
+
+The protocol itself must execute the scheduled trading logic. Do not turn the application backend into a replacement bot executor.
+
+An indexing service or cache can be used for history and analytics.
+
+# 34. DATA INTEGRITY
+
+Every financial value must have a real data source.
+
+Never invent:
+- Prices.
+- Trading volume.
+- Wallet balances.
+- Profits.
+- Execution counts.
+- Liquidity.
+- Successful transactions.
+- Performance history.
+
+Provide proper loading and unavailable states.
+
+Clearly identify estimates and confirmed on-chain values.
+
+# 35. RESPONSIVENESS
+
+Create both products for:
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+
+Do not simply shrink desktop pages.
+
+Create intentional mobile navigation and mobile strategy creation.
+
+---
+
+# PART VIII — DELIVERY PROCESS
+
+# 36. BUILD FROM A CLEAN PROJECT
+
+Create a new project directory.
+
+Do not use the existing application's layout, components or CSS as a foundation.
+
+Inspect old source only for technical knowledge and feature parity.
+
+Build the new brand and design system independently.
+
+# 37. REQUIRED DEVELOPMENT PHASES
+
+PHASE 1 — Discovery
+
+Inspect previous functionality, archives and official protocol documentation.
+
+PHASE 2 — Product design
+
+Define the product structure and user journeys.
+
+Create the complete page list and low-fidelity wireframes.
+
+PHASE 3 — Visual concept
+
+Create the actual public website and app design concepts.
+
+Establish typography, layout, colors, component proportions and visual language.
+
+PHASE 4 — Public website
+
+Build all marketing pages.
+
+PHASE 5 — Trading application
+
+Build the complete application.
+
+PHASE 6 — Blockchain integration
+
+Connect wallet, Asentum, Cron Registry, Auras and other verified integrations.
+
+PHASE 7 — Strategy implementation
+
+Implement all supported strategies.
+
+PHASE 8 — Analytics and monitoring
+
+Connect real data and transaction history.
+
+PHASE 9 — Production preparation
+
+Test, optimize and prepare deployment.
+
+Do not stop after producing a plan or mockup.
+
+Complete the implementation.
+
+# 38. VISUAL ACCEPTANCE
+
+The following must be delivered:
+
+- Finished public homepage.
+- Finished How It Works section.
+- Finished strategy presentation.
+- Finished public documentation navigation.
+- Finished application overview.
+- Finished strategy catalog.
+- Finished strategy builder.
+- Finished My Strategies.
+- Finished Markets.
+- Finished Swap.
+- Finished Activity.
+- Finished Analytics.
+- Finished Developer Center.
+- Finished Settings.
+- Responsive versions.
+
+Take actual browser screenshots.
+
+Inspect the final pages visually.
+
+Do not report visual completion based on code changes.
+
+The public website must explain STRATA clearly to a first-time visitor.
+
+The application must make strategy creation and management understandable without reading technical documentation.
+
+# 39. FINAL QUALITY STANDARD
+
+The result must not resemble the previous technical dashboard.
+
+It must not resemble an ordinary admin panel.
+
+It must not resemble a blockchain explorer.
+
+It must not be a marketing page filled with code snippets and random charts.
+
+It must be a complete financial product with two clearly separated experiences:
+
+**STRATA WEBSITE**
+Explains the product and introduces users to automated trading.
+
+**STRATA APP**
+Allows users to actually create, deploy, monitor and manage trading strategies.
+
+The public website sells the idea.
+
+The application delivers the functionality.
+
+Both must be excellent.
+
+# FINAL DIRECTIVE
+
+Take complete ownership of this project.
+
+Think like a founder, product designer, creative director and senior engineering team.
+
+Make independent decisions.
+
+Do not ask me to approve every component.
+
+Do not waste time decorating the old website.
+
+Do not use the old website as a layout reference.
+
+Do not deliver a technical dashboard disguised as a marketing website.
+
+Do not deliver a beautiful landing page with a non-functional application.
+
+Create the entire STRATA ecosystem from a clean project, with a new visual identity, a clear product message and genuine working trading functionality.
+
+**START FROM ZERO. BUILD THE COMPLETE PRODUCT.**

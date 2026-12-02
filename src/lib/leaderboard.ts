@@ -1,280 +1,227 @@
-import { ase1ToHex } from '@asentum/connect';
-import { getAccountMeta, getHeads, getContractSource, getLogs, getRecentContracts, hashSource, STRATA_HUB, toAse1, viewCall } from './rpc';
-import { getUserStrategies } from './userStrategies';
+import {
+  createClient,
+  fetchHeads,
+  fetchRecentContracts,
+  NATIVE_TOKEN,
+  STRATA_HUB,
+  toAse1,
+  toHexAddress,
+} from './asentum';
+import { inspectOnChainStrategy, OnChainStrategySnapshot } from './strategies';
 
-import momentumSignalSource from '../../contracts/auras-momentum-signal.js?raw';
-import momentumTraderSource from '../../contracts/auras-momentum-trader.js?raw';
-import gridSource from '../../contracts/grid.js?raw';
-import twapSource from '../../contracts/twap.js?raw';
-import dcaSource from '../../contracts/dca.js?raw';
-import riskManagedSource from '../../contracts/risk-managed.js?raw';
-import scaleSource from '../../contracts/scale.js?raw';
-import limitExitSource from '../../contracts/limit-exit.js?raw';
-
-const TRUSTED_TEMPLATE_SOURCES: Record<string, string> = {
-  'momentum-signal': momentumSignalSource,
-  'momentum-trader': momentumTraderSource,
-  grid: gridSource,
-  twap: twapSource,
-  dca: dcaSource,
-  'risk-managed': riskManagedSource,
-  scale: scaleSource,
-  'limit-exit': limitExitSource,
-};
-
-const expectedHashes = new Map<string, Promise<string>>();
-
-export interface TokenInputVolume {
-  token: string;
-  symbol: string;
-  decimals: number | null;
-  amount: string;
-}
-
-export interface LeaderboardRow {
-  wallet: string;
+export interface LeaderboardWalletRow {
+  walletHex: string;
+  walletAse1: string;
+  points: number;
   deploys: number;
+  running: number;
   fills: number;
-  escrowWei: string;
-  grossAseWei: string;
-  sharePct: number;
-  tokenInputs: TokenInputVolume[];
+  escrowWei: bigint;
+  grossAseWei: bigint;
   strategies: string[];
 }
 
-export interface LeaderboardData {
-  rows: LeaderboardRow[];
+export interface LeaderboardStrategyRow {
+  address: string;
+  ownerAse1: string;
+  template: string;
+  poolId: string;
+  running: boolean;
+  fills: number;
+  escrowWei: bigint;
+  grossAseWei: bigint;
+  hashVerified: boolean;
+}
+
+export interface LeaderboardSnapshot {
+  wallets: LeaderboardWalletRow[];
+  strategies: LeaderboardStrategyRow[];
   fromBlock: number;
   toBlock: number;
-  indexedHub: boolean;
   skippedUnverified: number;
+  loadedAt: number;
 }
 
-const normalise = (address: string) => {
-  const value = String(address || '').toLowerCase();
-  if (value.startsWith('ase1')) return ase1ToHex(value)?.toLowerCase() ?? value;
-  return value;
-};
-
-async function verifyRegisteredStrategy(
-  address: string,
-  template: string,
-): Promise<boolean> {
-  const expectedSource = TRUSTED_TEMPLATE_SOURCES[template];
-  if (!expectedSource) return false;
-
-  let expectedHashPromise = expectedHashes.get(template);
-  if (!expectedHashPromise) {
-    expectedHashPromise = hashSource(expectedSource);
-    expectedHashes.set(template, expectedHashPromise);
-  }
-
+function safeBig(val: unknown): bigint {
   try {
-    const [source, meta] = await Promise.all([
-      getContractSource(address),
-      getAccountMeta(address),
-    ]);
-    if (!source || !meta.codeHash) return false;
-
-    const [expectedHash, deployedHash] = await Promise.all([
-      expectedHashPromise,
-      hashSource(source),
-    ]);
-    const storedHash = String(meta.codeHash).replace(/^0x/, '').toLowerCase();
-    return deployedHash === expectedHash && storedHash === expectedHash;
+    return BigInt(String(val ?? '0'));
   } catch {
-    return false;
+    return 0n;
   }
 }
 
-/**
- * Builds a transparent on-chain leaderboard.
- * A Hub registration alone is not trusted: the strategy must also emit a
- * matching StrataDeploy event and its deployed source must hash to the exact
- * template source shipped with this app. This prevents arbitrary contracts
- * from being registered just to spoof leaderboard totals.
- */
-export async function loadLeaderboard(): Promise<LeaderboardData> {
-  const heads = await getHeads();
-  let hubDeployBlock: number | undefined;
-  let indexedHub = false;
+function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; grossAseWei: bigint } {
+  const nativeLower = NATIVE_TOKEN.toLowerCase();
+  const fillEvents = snap.events.filter((e) => e.eventName === 'Fill');
+  let grossAseWei = 0n;
 
-  let recentContracts: Awaited<ReturnType<typeof getRecentContracts>> = [];
+  for (const ev of fillEvents) {
+    try {
+      const parsed = JSON.parse(ev.data || '{}') as Record<string, unknown>;
+      const tokenIn = String(parsed.tokenIn ?? '').toLowerCase();
+      const tokenOut = String(parsed.tokenOut ?? '').toLowerCase();
+      const amountIn = safeBig(parsed.amountIn);
+      const amountOut = safeBig(parsed.amountOut);
+      if (tokenIn === nativeLower) grossAseWei += amountIn;
+      else if (tokenOut === nativeLower) grossAseWei += amountOut;
+      else if (parsed.aseAmount) grossAseWei += safeBig(parsed.aseAmount);
+    } catch {
+      // ignore unparseable event payload
+    }
+  }
+
+  const statusFills = Number(
+    snap.rawStatus.legs || snap.rawStatus.ticks || snap.rawStatus.fills || snap.rawStatus.cycles || 0,
+  );
+  const fills = Math.max(fillEvents.length, Number.isFinite(statusFills) ? statusFills : 0);
+
+  return { fills, grossAseWei };
+}
+
+export async function loadLeaderboard(extraAddresses: string[] = []): Promise<LeaderboardSnapshot> {
+  const heads = await fetchHeads();
+  let fromBlock = Math.max(0, heads.finalized - 250_000);
+
   try {
-    recentContracts = await getRecentContracts(500, 0);
-    const hubHex = normalise(STRATA_HUB);
-    const hub = recentContracts.find((entry) => normalise(entry.address) === hubHex);
+    const recent = await fetchRecentContracts(400, 0);
+    const hubHex = toHexAddress(STRATA_HUB);
+    const hub = recent.find((c) => toHexAddress(c.address) === hubHex);
     if (hub && Number.isFinite(hub.deployBlock)) {
-      hubDeployBlock = Number(hub.deployBlock);
-      indexedHub = true;
+      fromBlock = Number(hub.deployBlock);
     }
   } catch {
-    // Use a bounded recent window if the explorer indexer is unavailable.
+    // keep bounded lookback
   }
 
-  const fromBlock = hubDeployBlock ?? Math.max(0, heads.finalized - 260_000);
-  const hubLogs = await getLogs(STRATA_HUB, fromBlock, heads.finalized).catch(() => []);
-  const registrations = hubLogs.filter((log) => {
-    const args = log.args ?? {};
-    return Boolean(args.strategy && args.user && args.template);
-  });
+  const candidates = new Map<string, { owner: string; template: string; poolId: string }>();
 
-  const deploymentBlocks = new Map<string, number>();
-  for (const contract of recentContracts) {
-    deploymentBlocks.set(normalise(contract.address), Number(contract.deployBlock));
-  }
-
-  const candidates = new Map<string, { owner: string; template: string; poolId: string; registeredAt: number }>();
-  let skippedUnverified = 0;
-  for (const registration of registrations) {
-    const args = registration.args ?? {};
-    const owner = String(args.user ?? '');
-    const strategy = normalise(String(args.strategy ?? ''));
-    const template = String(args.template ?? '');
-    const poolId = String(args.poolId ?? '');
-    if (!owner || !strategy || !TRUSTED_TEMPLATE_SOURCES[template]) {
-      skippedUnverified += 1;
-      continue;
-    }
-
-    const previous = candidates.get(strategy);
-    candidates.set(strategy, {
-      owner: previous?.owner ?? owner,
-      template,
-      poolId,
-      registeredAt: Math.min(previous?.registeredAt ?? registration.blockNumber, registration.blockNumber),
-    });
-  }
-
-  // Also include user-deployed strategies recorded locally
   try {
-    const userRecords = getUserStrategies();
-    for (const rec of userRecords) {
-      const stratHex = normalise(rec.address);
-      if (!candidates.has(stratHex) && TRUSTED_TEMPLATE_SOURCES[rec.template]) {
-        candidates.set(stratHex, {
-          owner: normalise(rec.owner),
-          template: rec.template,
-          poolId: rec.poolId,
-          registeredAt: heads.finalized,
+    const client = createClient();
+    const logs = await Promise.race([
+      client.getLogs({
+        address: toHexAddress(STRATA_HUB),
+        fromBlock,
+        toBlock: heads.finalized,
+      }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),
+    ]);
+
+    for (const log of logs) {
+      let args: Record<string, unknown> = (log as { args?: Record<string, unknown> }).args ?? {};
+      if (!args.strategy && typeof log.data === 'string' && log.data.startsWith('0x')) {
+        try {
+          const hex = log.data.slice(2);
+          const bytes = new Uint8Array(hex.length / 2);
+          for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+          args = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+        } catch {
+          // ignore
+        }
+      }
+      const strat = String(args.strategy ?? '');
+      const owner = String(args.user ?? args.owner ?? '');
+      const template = String(args.template ?? '');
+      const poolId = String(args.poolId ?? '');
+      if (strat && owner) {
+        candidates.set(toHexAddress(strat), {
+          owner: toHexAddress(owner),
+          template,
+          poolId,
         });
       }
     }
   } catch {
-    // non-blocking
+    // Hub logs unavailable; continue with any extra addresses
   }
 
-  const statsByWallet = new Map<string, {
-    deploys: Set<string>;
-    fills: number;
-    escrow: bigint;
-    gross: bigint;
-    inputs: Map<string, bigint>;
-  }>();
-  const ensure = (wallet: string) => {
-    const key = normalise(wallet);
-    if (!statsByWallet.has(key)) statsByWallet.set(key, { deploys: new Set(), fills: 0, escrow: 0n, gross: 0n, inputs: new Map() });
-    return statsByWallet.get(key)!;
-  };
-
-  const candidateEntries = [...candidates.entries()];
-  for (let offset = 0; offset < candidateEntries.length; offset += 4) {
-    const batch = candidateEntries.slice(offset, offset + 4);
-    const verifiedBatch = await Promise.all(batch.map(async ([strategy, record]) => {
-      // Strategy initialization emits StrataDeploy before the subsequent Hub
-      // registration transaction. Prefer the explorer's creation block; the
-      // fallback scans up to 10,000 finalized blocks before registration.
-      const createdAt = deploymentBlocks.get(strategy);
-      const scanFrom = createdAt !== undefined
-        ? createdAt
-        : Math.max(0, record.registeredAt - 10_000);
-      const logs = await getLogs(strategy, scanFrom, heads.finalized).catch(() => []);
-      const deployEvent = logs.find((log) => {
-        const args = log.args ?? {};
-        return args.template === record.template
-          && normalise(String(args.owner ?? '')) === normalise(record.owner)
-          && args.gasEscrowWei !== undefined;
-      });
-      if (!deployEvent) return { strategy, record, logs: [], verified: false };
-
-      const verified = await verifyRegisteredStrategy(strategy, record.template);
-      return { strategy, record, logs, verified };
-    }));
-
-    for (const result of verifiedBatch) {
-      if (!result.verified) {
-        skippedUnverified += 1;
-        continue;
-      }
-
-      const stats = ensure(result.record.owner);
-      stats.deploys.add(result.strategy);
-
-      const deployEvent = result.logs.find((log) => {
-        const args = log.args ?? {};
-        return args.template === result.record.template
-          && normalise(String(args.owner ?? '')) === normalise(result.record.owner)
-          && args.gasEscrowWei !== undefined;
-      });
-      if (deployEvent) {
-        try { stats.escrow += BigInt(String(deployEvent.args?.gasEscrowWei)); } catch { /* ignore malformed event */ }
-      }
-
-      for (const log of result.logs) {
-        if (deployEvent && log.blockNumber < deployEvent.blockNumber) continue;
-        const args = log.args ?? {};
-        if (args.amountOut === undefined || args.amountIn === undefined || args.tokenIn === undefined) continue;
-        try {
-          const amountOut = BigInt(String(args.amountOut));
-          const amountIn = BigInt(String(args.amountIn));
-          const token = normalise(String(args.tokenIn));
-          if (amountOut <= 0n || amountIn <= 0n || !token) continue;
-          stats.fills += 1;
-          stats.gross += amountOut;
-          stats.inputs.set(token, (stats.inputs.get(token) ?? 0n) + amountIn);
-        } catch {
-          // Ignore malformed event payloads; never fabricate a result.
-        }
-      }
+  for (const addr of extraAddresses) {
+    const hex = toHexAddress(addr);
+    if (hex && !candidates.has(hex)) {
+      candidates.set(hex, { owner: '', template: '', poolId: '' });
     }
   }
 
-  const tokenAddresses = [...new Set([...statsByWallet.values()].flatMap((row) => [...row.inputs.keys()]))];
-  const tokenMeta = new Map<string, { symbol: string; decimals: number | null }>();
-  await Promise.all(tokenAddresses.map(async (token) => {
-    const [symbolResult, decimalsResult] = await Promise.allSettled([
-      viewCall<string>(token, 'symbol', []),
-      viewCall<string | number>(token, 'decimals', []),
-    ]);
-    const decimals = decimalsResult.status === 'fulfilled' ? Number(decimalsResult.value) : NaN;
-    tokenMeta.set(token, {
-      symbol: symbolResult.status === 'fulfilled' ? String(symbolResult.value || 'TOKEN') : 'TOKEN',
-      decimals: Number.isInteger(decimals) && decimals >= 0 && decimals <= 18 ? decimals : null,
-    });
-  }));
+  const entries = Array.from(candidates.entries()).slice(0, 48);
+  const snapshots: { addr: string; meta: { owner: string; template: string; poolId: string }; snap: OnChainStrategySnapshot }[] = [];
 
-  const totalGross = [...statsByWallet.values()].reduce((sum, row) => sum + row.gross, 0n);
-  const rows = [...statsByWallet.entries()]
-    .map(([wallet, stats]) => ({
-      wallet: wallet.startsWith('0x') ? toAse1(wallet) : wallet,
-      deploys: stats.deploys.size,
-      fills: stats.fills,
-      escrowWei: stats.escrow.toString(),
-      grossAseWei: stats.gross.toString(),
-      sharePct: totalGross > 0n ? Number((stats.gross * 10000n) / totalGross) / 100 : 0,
-      tokenInputs: [...stats.inputs.entries()].map(([token, amount]) => ({
-        token: token.startsWith('0x') ? toAse1(token) : token,
-        symbol: tokenMeta.get(token)?.symbol ?? 'TOKEN',
-        decimals: tokenMeta.get(token)?.decimals ?? null,
-        amount: amount.toString(),
-      })),
-      strategies: [...stats.deploys],
-    }))
-    .sort((a, b) => {
-      const diff = BigInt(b.grossAseWei) - BigInt(a.grossAseWei);
-      if (diff !== 0n) return diff > 0n ? 1 : -1;
-      return b.deploys - a.deploys;
+  for (let i = 0; i < entries.length; i += 6) {
+    const batch = entries.slice(i, i + 6);
+    const results = await Promise.allSettled(batch.map(([addr]) => inspectOnChainStrategy(addr)));
+    results.forEach((res, idx) => {
+      if (res.status === 'fulfilled') {
+        snapshots.push({ addr: batch[idx][0], meta: batch[idx][1], snap: res.value });
+      }
+    });
+  }
+
+  let skippedUnverified = 0;
+  const walletMap = new Map<string, LeaderboardWalletRow>();
+  const strategyRows: LeaderboardStrategyRow[] = [];
+
+  for (const { meta, snap } of snapshots) {
+    if (!snap.hashVerified && !snap.owner) {
+      skippedUnverified += 1;
+      continue;
+    }
+    const ownerHex = toHexAddress(snap.owner || meta.owner);
+    if (!ownerHex) continue;
+
+    const ownerAse1 = toAse1(ownerHex);
+    const running = !snap.stopped && snap.status !== 'completed' && snap.status !== 'failed';
+    const escrowWei = safeBig(snap.cronJob?.escrow);
+    const { fills, grossAseWei } = parseFillGrossAse(snap);
+
+    strategyRows.push({
+      address: snap.address,
+      ownerAse1,
+      template: snap.template || meta.template || 'custom',
+      poolId: snap.poolId || meta.poolId || '',
+      running,
+      fills,
+      escrowWei,
+      grossAseWei,
+      hashVerified: snap.hashVerified,
     });
 
-  return { rows, fromBlock, toBlock: heads.finalized, indexedHub, skippedUnverified };
+    const existing = walletMap.get(ownerHex) ?? {
+      walletHex: ownerHex,
+      walletAse1: ownerAse1,
+      points: 0,
+      deploys: 0,
+      running: 0,
+      fills: 0,
+      escrowWei: 0n,
+      grossAseWei: 0n,
+      strategies: [],
+    };
+
+    existing.deploys += 1;
+    if (running) existing.running += 1;
+    existing.fills += fills;
+    existing.escrowWei += escrowWei;
+    existing.grossAseWei += grossAseWei;
+    existing.strategies.push(snap.address);
+
+    const grossAseNum = Number(existing.grossAseWei) / 1e18;
+    existing.points = Math.round(
+      existing.deploys * 10 +
+        existing.running * 25 +
+        existing.fills * 5 +
+        (Number.isFinite(grossAseNum) ? grossAseNum * 0.5 : 0),
+    );
+
+    walletMap.set(ownerHex, existing);
+  }
+
+  const wallets = Array.from(walletMap.values()).sort((a, b) => b.points - a.points || b.fills - a.fills);
+  strategyRows.sort((a, b) => b.fills - a.fills || Number(b.grossAseWei - a.grossAseWei));
+
+  return {
+    wallets,
+    strategies: strategyRows,
+    fromBlock,
+    toBlock: heads.finalized,
+    skippedUnverified,
+    loadedAt: Date.now(),
+  };
 }
