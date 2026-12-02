@@ -1,92 +1,23 @@
 import { Link } from 'react-router-dom';
 import { useWallet } from '@asentum/connect';
 import { useAsync } from '../lib/hooks';
-import { getHeads, isIndexerDown } from '../lib/rpc';
+import { CHAIN_ID, IS_TESTNET, NETWORK } from '../lib/network';
+import { PERPS_APP_URL } from '../lib/perps';
+import { getHeads } from '../lib/rpc';
 import { loadAseDexPools, loadPools } from '../lib/registry';
 import { loadProtocol } from '../lib/protocol';
-import { fmtAgeFrom, fmtNum } from '../lib/format';
+import { fmtAgeFrom, fmtNum, fmtWei, shortHash } from '../lib/format';
+import { explorerTxUrl } from '../lib/rpc';
+import { TEMPLATES } from '../lib/templates';
 
-/** The three ways in. One destination per job, nothing else on the row. */
-const DOORS = [
-  {
-    to: '/advanced',
-    title: 'Trade spot or perps',
-    text: 'Live pools across Auras and AseDex, plus vault-margined Long and Short.',
-    action: 'Open terminal',
-  },
-  {
-    to: '/deploy',
-    title: 'Deploy a bot',
-    text: 'Set the rule, fund the schedule, sign once. The network runs it from then on.',
-    action: 'Build a bot',
-  },
-  {
-    to: '/portfolio',
-    title: 'Track what you own',
-    text: 'Balances, open positions and every contract you launched, in one place.',
-    action: 'Open portfolio',
-  },
+const QUICK_ACTIONS = [
+  { to: '/advanced', number: '01', eyebrow: 'TERMINAL', title: 'Trade Spot or Perps', text: 'Chart live pools, swap across Auras and AseDex, or trade leveraged Long/Short Perps.', action: 'Open terminal', icon: '↗' },
+  { to: '/deploy', number: '02', eyebrow: 'AUTOMATE', title: 'Create a trading bot', text: 'Launch isolated Spot AMM bots or AsePad Perps automation in a guided flow.', action: 'Build a bot', icon: '⌘' },
+  { to: '/portfolio', number: '03', eyebrow: 'ACCOUNT', title: 'Manage your portfolio', text: 'Track token balances, open Perps positions, and active bot contracts in one place.', action: 'Open portfolio', icon: '◫' },
 ];
 
-/**
- * The mechanism, drawn once.
- *
- * Every line is a real leg of an execution: the protocol cron calls the
- * strategy contract, the contract reads the Auras TWAP, and if the rule passes
- * it settles a token leg into ASE — no keeper, no oracle, no server.
- */
-function MechanismMap() {
-  return (
-    <svg className="sh-map" viewBox="0 0 1200 440" role="img" aria-labelledby="sh-map-title">
-      <title id="sh-map-title">
-        Execution path: the Asentum cron registry calls a Strata strategy contract, the contract reads the
-        Auras TWAP price, and the settled amount arrives in ASE.
-      </title>
-
-      <g className="sh-map-orbits" aria-hidden="true">
-        {[380, 560, 740].map((r) => (
-          <circle key={r} cx="1100" cy="560" r={r} />
-        ))}
-      </g>
-
-      <g className="sh-map-flows" aria-hidden="true">
-        <path className="sh-flow is-cron" pathLength={1} d="M 100 330 C 240 330, 300 200, 450 200" />
-        <path className="sh-flow is-twap" pathLength={1} d="M 450 200 C 600 200, 660 330, 790 330" />
-        <path className="sh-flow is-settle" pathLength={1} d="M 790 330 C 930 330, 980 160, 1080 160" />
-      </g>
-
-      <g className="sh-map-nodes">
-        <circle className="sh-node-dot is-cron" cx="100" cy="330" r="5" />
-        <text className="sh-node-label" x="100" y="374">PROTOCOL CRON</text>
-        <text className="sh-node-sub" x="100" y="395">calls on your interval</text>
-
-        <g className="sh-node-ring">
-          <circle className="sh-ring" cx="450" cy="200" r="18" />
-          <circle className="sh-node-dot is-cron" cx="450" cy="200" r="6" />
-        </g>
-        <text className="sh-node-label" x="450" y="152">STRATEGY CONTRACT</text>
-        <text className="sh-node-sub" x="450" y="173">source verified on-chain</text>
-
-        <circle className="sh-node-dot is-twap" cx="790" cy="330" r="5" />
-        <text className="sh-node-label" x="790" y="374">AURAS TWAP</text>
-        <text className="sh-node-sub" x="790" y="395">read on every run</text>
-
-        <circle className="sh-node-dot is-settle" cx="1080" cy="160" r="5" />
-        <text className="sh-node-label" x="1080" y="112" textAnchor="middle">ASE SETTLEMENT</text>
-        <text className="sh-node-sub" x="1080" y="133" textAnchor="middle">token → ASE, atomic</text>
-      </g>
-    </svg>
-  );
-}
-
-function Stat({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="sh-stat">
-      <span className="sh-stat-label">{label}</span>
-      <strong className="mono">{value}</strong>
-      <small>{note}</small>
-    </div>
-  );
+function Metric({ label, value, note }: { label: string; value: string; note: string }) {
+  return <div className="home-metric"><span>{label}</span><strong className="mono">{value}</strong><small>{note}</small></div>;
 }
 
 export function Home() {
@@ -100,203 +31,71 @@ export function Home() {
   const verified = (snapshot?.strategies ?? []).filter((item) => item.verified);
   const active = verified.filter((item) => item.cron !== null && item.stopped !== true).length;
   const poolCount = (pools.data?.length ?? 0) + (asedex.data?.length ?? 0);
-  const block = heads.data ? heads.data.finalized.toLocaleString('en-US') : '—';
-
-  const indexOffline = Boolean(protocol.error) || isIndexerDown();
-  const indexNote = protocol.error
-    ? 'Explorer index offline · chain live'
-    : !snapshot && protocol.loading
-      ? 'Reading the index…'
-      : snapshot?.stale
-        ? `Cached snapshot · ${fmtAgeFrom(snapshot.at)}`
-        : indexOffline
-          ? 'Explorer index offline · chain live'
-          : 'Live from the index';
+  const fills = (snapshot?.fills ?? []).slice(0, 5);
 
   return (
-    <div className="sh">
-      {/* ---------- Hero ---------- */}
-      <section className="sh-hero">
-        <div className="wrap sh-hero-inner">
-          <h1 className="sh-h1">
-            A trading bot
-            <br />
-            <span className="sh-h1-accent">is just a contract.</span>
-          </h1>
-
-          <p className="sh-lede">
-            Strata turns a rule — buy every hour, sell at a target, exit on a stop — into a contract your wallet
-            owns and the Asentum network executes on schedule. No servers, no keepers, no custody.
-          </p>
-
-          <div className="sh-actions">
-            <Link className="sh-btn is-solid" to="/deploy">
-              Create a bot <span aria-hidden="true">→</span>
-            </Link>
-            <Link className="sh-btn is-line" to="/advanced">
-              Open trading terminal
-            </Link>
+    <div className="home-page">
+      <section className="wrap home-hero">
+        <div className="home-hero-copy">
+          <div className="home-kicker"><span className="home-live-dot" /> {NETWORK.name.toUpperCase()} <span className="home-kicker-sep">/</span> CHAIN {CHAIN_ID}</div>
+          <h1>Trade the market.<br /><em>Automate the strategy.</em></h1>
+          <p className="home-hero-lede">Non-custodial Spot &amp; Perpetuals terminal with on-chain trading bots. Execute direct swaps, open leveraged positions, or deploy automated strategies from your wallet.</p>
+          <div className="home-hero-actions">
+            <Link className="btn btn-primary" to="/advanced">Open trading terminal <span aria-hidden="true">↗</span></Link>
+            <Link className="btn btn-ghost" to="/deploy">Create a bot</Link>
           </div>
+          <div className="home-hero-foot"><span>SELF-CUSTODY</span><i /> <span>ON-CHAIN EXECUTION</span><i /> <span>SPOT &amp; PERPS</span></div>
         </div>
-
-        <div className="sh-band">
-          <div className="wrap sh-band-inner">
-            <span className="mono">SPOT · PERPS · SCHEDULED STRATEGIES</span>
-            <span className="mono sh-band-end">SCROLL ↓</span>
+        <div className="home-hero-panel">
+          <div className="home-panel-top"><span className="label">NETWORK OVERVIEW</span><span className="home-network-status"><span className="home-live-dot" /> LIVE</span></div>
+          <div className="home-network-title">Asentum <span>·</span> {IS_TESTNET ? 'Testnet' : 'Mainnet'}</div>
+          <div className="home-network-chain mono">CHAIN ID {CHAIN_ID}</div>
+          <div className="home-network-metrics">
+            <Metric label="FINALIZED BLOCK" value={heads.data ? heads.data.finalized.toLocaleString('en-US') : '—'} note="Latest finalized height" />
+            <Metric label="LIVE POOLS" value={poolCount > 0 ? fmtNum(poolCount) : '—'} note="Auras + AseDex" />
+            <Metric label="VERIFIED BOTS" value={stats ? fmtNum(stats.verifiedStrategies) : '—'} note="Inspectable contracts" />
+            <Metric label="ACTIVE SCHEDULES" value={stats ? fmtNum(active) : '—'} note="Funded cron schedules" />
           </div>
+          <div className="home-panel-bottom"><span>Chain &amp; indexer telemetry</span><span className="mono">{protocol.loading ? 'SYNCING…' : 'CONNECTED'}</span></div>
         </div>
       </section>
 
-      {/* ---------- The idea ---------- */}
-      <section className="sh-sec sh-idea">
-        <div className="wrap">
-          <span className="sh-kicker">The idea</span>
-          <h2 className="sh-h2">
-            Nobody has to keep it
-            <br />
-            running for you.
-          </h2>
-          <div className="sh-cols">
-            <div>
-              <h3>A scheduled network call</h3>
-              <p>
-                Asentum Cron calls your contract on the interval you set. There is no process of yours to keep
-                alive, nothing to restart, and no operator standing between your rule and the market.
-              </p>
-            </div>
-            <div>
-              <h3>Source you can read</h3>
-              <p>
-                Every template is deployed from the source this app ships. Its contract hash is checked against
-                the chain before it is listed, so the bot that runs is the bot you inspected.
-              </p>
-            </div>
-          </div>
+      <section className="wrap home-action-section">
+        <div className="home-section-heading"><div><span className="label">WORKSPACE</span><h2>Choose where to start.</h2></div><p>Every swap, order, and bot runs from your own wallet approval.</p></div>
+        <div className="home-action-grid">
+          {QUICK_ACTIONS.map((item) => <Link key={item.to} to={item.to} className="home-action-card">
+            <div className="home-action-card-top"><span>{item.number} <b>/</b> {item.eyebrow}</span><span className="home-action-icon">{item.icon}</span></div>
+            <div><h3>{item.title}</h3><p>{item.text}</p></div>
+            <div className="home-action-card-bottom">{item.action}<span>↗</span></div>
+          </Link>)}
         </div>
       </section>
 
-      {/* ---------- Mechanism ---------- */}
-      <section className="sh-sec sh-mech">
-        <div className="wrap">
-          <span className="sh-kicker">The mechanism</span>
-          <div className="sh-mech-head">
-            <h2 className="sh-h2">
-              One rule,
-              <br />
-              executed by the network.
-            </h2>
-            <div className="sh-mech-note">
-              <p>
-                On each run the contract reads the pool itself, decides with the rule you wrote, and settles in
-                the same transaction. If the condition fails, nothing moves and the schedule waits for the next
-                tick.
-              </p>
-              <Link className="sh-link" to="/how">
-                How Strata works <span aria-hidden="true">→</span>
-              </Link>
-            </div>
-          </div>
-          <div className="sh-map-wrap">
-            <MechanismMap />
-          </div>
-          <ol className="sh-steps">
-            <li>
-              <span>01</span>
-              <strong>Protocol cron</strong>
-              <small>Calls your contract on the interval you set.</small>
-            </li>
-            <li>
-              <span>02</span>
-              <strong>Strategy contract</strong>
-              <small>Reads the pool with the rule you wrote.</small>
-            </li>
-            <li>
-              <span>03</span>
-              <strong>Auras TWAP</strong>
-              <small>The price comes from the pool, never a keeper.</small>
-            </li>
-            <li>
-              <span>04</span>
-              <strong>ASE settlement</strong>
-              <small>The swap lands in your wallet in the same call.</small>
-            </li>
-          </ol>
+      <section className="wrap home-markets-band">
+        <div className="home-markets-copy"><span className="label">CONNECTED VENUES</span><h2>Find a market.<br />Make your move.</h2><p>Best-price routing across Auras and AseDex spot pools, plus direct Vault-margined Long/Short execution on AsePad Perps.</p><Link className="home-inline-link" to="/advanced">Open Advanced Trading <span>→</span></Link></div>
+        <div className="home-market-summary">
+          <div className="home-market-summary-head"><span>LIVE VENUES</span><span className="home-live-dot" /></div>
+          <div className="home-venue-row"><span className="home-venue-mark">A</span><span><strong>Auras v2</strong><small>Spot AMM pools &amp; limit orders</small></span><b>LIVE</b></div>
+          <div className="home-venue-row"><span className="home-venue-mark alt">D</span><span><strong>AseDex</strong><small>Spot AMM liquidity pools</small></span><b>LIVE</b></div>
+          <div className="home-venue-row"><span className="home-venue-mark">P</span><span><strong>AsePad Perps</strong><small>perps.asepad.fun · Leveraged Perps</small></span><b className="is-soon">SOON</b></div>
+          <div className="home-market-summary-foot"><span>Indexed Spot pools</span><strong className="mono">{poolCount > 0 ? fmtNum(poolCount) : '—'}</strong></div>
         </div>
       </section>
 
-      {/* ---------- Doors ---------- */}
-      <section className="sh-sec sh-doors">
-        <div className="wrap">
-          <span className="sh-kicker">Three doors</span>
-          <h2 className="sh-h2">Start where you are.</h2>
-          <div className="sh-door-list">
-            {DOORS.map((door, index) => (
-              <Link key={door.to} to={door.to} className="sh-door">
-                <span className="sh-door-body">
-                  <span className="sh-door-num mono">0{index + 1}</span>
-                  <strong>{door.title}</strong>
-                  <small>{door.text}</small>
-                </span>
-                <span className="sh-door-go">
-                  {door.action} <span aria-hidden="true">↗</span>
-                </span>
-              </Link>
-            ))}
-          </div>
+      <section className="wrap home-strategies-section">
+        <div className="home-section-heading"><div><span className="label">AUTOMATION TEMPLATES</span><h2>Start with a strategy.</h2></div><p>Pick a strategy type, choose your token and budget, and review the summary before signing.</p></div>
+        <div className="home-template-grid">
+          {TEMPLATES.slice(0, 4).map((template, index) => <Link key={template.id} to={`/deploy?template=${template.id}`} className="home-template-card"><span className="home-template-number">0{index + 1}</span><div><h3>{template.name}</h3><p>{template.liteDesc}</p></div><span className="home-template-link">Configure <b>↗</b></span></Link>)}
         </div>
+        <Link className="home-inline-link home-all-strategies" to="/strategies">Browse all strategy templates <span>→</span></Link>
       </section>
 
-      {/* ---------- Live ---------- */}
-      <section className="sh-sec sh-live-sec">
-        <div className="wrap">
-          <div className="sh-live-head">
-            <span className="sh-kicker">Live on testnet</span>
-            <span className={indexOffline && !snapshot?.stale ? 'sh-index is-off' : 'sh-index'}>{indexNote}</span>
-          </div>
-          <div className="sh-stats">
-            <Stat label="Finalized block" value={block} note="Latest height" />
-            <Stat label="Spot pools" value={poolCount > 0 ? fmtNum(poolCount) : '—'} note="Auras + AseDex" />
-            <Stat
-              label="Verified bots"
-              value={stats ? fmtNum(stats.verifiedStrategies) : '—'}
-              note="Source checked on-chain"
-            />
-            <Stat
-              label="Active schedules"
-              value={stats ? fmtNum(active) : '—'}
-              note="Funded cron jobs"
-            />
-          </div>
-          <Link className="sh-link sh-live-link" to="/activity">
-            Every confirmed execution <span aria-hidden="true">→</span>
-          </Link>
-        </div>
+      <section className="wrap home-activity-section">
+        <div className="home-section-heading"><div><span className="label">ON-CHAIN HISTORY</span><h2>Latest bot executions.</h2></div><Link className="home-inline-link" to="/activity">View activity ledger <span>→</span></Link></div>
+        {fills.length === 0 ? <div className="home-activity-empty"><span className="home-empty-mark">⌁</span><div><strong>No verified executions yet</strong><p>{protocol.loading ? 'Checking indexed contract receipts…' : 'Confirmed trades from Strata bots appear here automatically.'}</p></div><Link to="/deploy">Create your first bot <span>↗</span></Link></div> : <div className="home-activity-table">{fills.map((fill) => <a key={fill.key} href={explorerTxUrl(fill.txHash)} target="_blank" rel="noreferrer" className="home-activity-row"><span className={fill.side === 'buy' ? 'exec-side is-buy' : 'exec-side is-sell'}>{fill.side === 'buy' ? 'BUY' : 'SELL'}</span><span className="home-activity-name"><strong>{fill.strategyName}</strong><small className="mono">{fill.symbol ? `${fill.symbol}/ASE` : 'pair —'}</small></span><span className="mono">{fmtWei(fill.aseAmount, 3)} ASE</span><span className="mono muted">{fmtAgeFrom(fill.timestamp)}</span><span className="mono dim">{shortHash(fill.txHash)}</span><span>↗</span></a>)}</div>}
       </section>
 
-      {/* ---------- Close ---------- */}
-      <section className="sh-sec sh-close">
-        <div className="wrap">
-          <h2 className="sh-h2 sh-close-title">
-            You keep
-            <br />
-            the keys.
-          </h2>
-          <p className="sh-lede sh-close-lede">
-            Strata never holds your funds. Spot bots run inside isolated contracts you own; perp bots talk
-            straight to the AsePad vault. Stop, withdraw or inspect any of it whenever you want.
-          </p>
-          <div className="sh-actions">
-            <Link className="sh-btn is-solid" to="/deploy">
-              Create a bot <span aria-hidden="true">→</span>
-            </Link>
-            <Link className="sh-btn is-line" to="/strategies">
-              Browse strategy templates
-            </Link>
-          </div>
-        </div>
-      </section>
+      <section className="wrap home-safety-section"><div><span className="label">SELF-CUSTODY</span><h2>You stay in control.</h2><p>Strata never holds your keys. Spot bots run in isolated contracts you own; Perp bots connect directly to AsePad Perps Vault and Engine.</p></div><div className="home-safety-links"><Link to="/how">How Strata works ↗</Link><Link to="/portfolio">Portfolio ↗</Link><Link to="/create-token">Create a token ↗</Link><a href={PERPS_APP_URL} target="_blank" rel="noreferrer">AsePad Perps ↗</a></div></section>
     </div>
   );
 }
-
-export default Home;
