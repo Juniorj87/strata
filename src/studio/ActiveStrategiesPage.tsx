@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import {
   computeStrategyPnl,
@@ -32,7 +32,8 @@ const FILTERS: { id: 'all' | OnChainStrategyState; label: string }[] = [
 ];
 
 export function ActiveStrategiesPage() {
-  const { address, balanceWei, strategies, addTrackedStrategy, setWalletModalOpen } = useWallet();
+  const { address, balanceWei, strategies, addTrackedStrategy, removeTrackedStrategy, setWalletModalOpen } =
+    useWallet();
   const [filter, setFilter] = useState<'all' | OnChainStrategyState>('all');
   const [snapshots, setSnapshots] = useState<OnChainStrategySnapshot[]>([]);
   const [pools, setPools] = useState<MarketPool[]>([]);
@@ -177,7 +178,35 @@ export function ActiveStrategiesPage() {
     0n,
   );
 
-  const filtered = snapshots.filter((s) => (filter === 'all' ? true : s.status === filter));
+  const isSettledEmpty = (s: OnChainStrategySnapshot): boolean => {
+    const inactive = s.status === 'stopped' || s.status === 'completed' || s.status === 'failed';
+    if (!inactive || s.cronJob) return false;
+    return (
+      BigInt(s.contractAseBalanceWei || '0') === 0n &&
+      BigInt(s.contractTokenBalanceWei || '0') === 0n
+    );
+  };
+
+  const handleDismiss = (e: React.MouseEvent, addr: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    removeTrackedStrategy(addr);
+    setSnapshots((prev) => prev.filter((s) => s.address !== addr));
+  };
+
+  const handleClearEmpty = () => {
+    const emptyAddrs = snapshots.filter(isSettledEmpty).map((s) => s.address);
+    for (const addr of emptyAddrs) {
+      removeTrackedStrategy(addr);
+    }
+    setSnapshots((prev) => prev.filter((s) => !isSettledEmpty(s)));
+  };
+
+  const emptyCount = snapshots.filter(isSettledEmpty).length;
+
+  const filtered = snapshots
+    .filter((s) => (filter === 'all' ? true : s.status === filter))
+    .sort((a, b) => Number(isSettledEmpty(a)) - Number(isSettledEmpty(b)));
 
   return (
     <div className="space-y-8">
@@ -268,6 +297,15 @@ export function ActiveStrategiesPage() {
               {f.label}
             </button>
           ))}
+          {emptyCount > 0 && (
+            <button
+              type="button"
+              onClick={handleClearEmpty}
+              className="px-3 py-1.5 text-xs font-medium border border-black/15 bg-white text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:bg-[#1A1A17] dark:text-neutral-400 dark:hover:text-[#F2EFE9] whitespace-nowrap"
+            >
+              Clear empty ({emptyCount})
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleTrack} className="flex items-center gap-2">
@@ -349,11 +387,16 @@ export function ActiveStrategiesPage() {
               : pnl.pnlAse >= 0
                 ? 'text-[#18794E] dark:text-emerald-400'
                 : 'text-[#C22727] dark:text-red-400';
+            const settledEmpty = isSettledEmpty(snap);
             return (
               <Link
                 key={snap.address}
                 to={`/app/strategy/${snap.address}`}
-                className="flex flex-col gap-4 p-5 transition-colors hover:bg-[#EFECE4]/60 dark:hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                className={`flex flex-col gap-4 p-5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                  settledEmpty
+                    ? 'bg-[#F7F5F0]/60 opacity-45 grayscale hover:opacity-75 dark:bg-[#121210] dark:opacity-45 dark:hover:opacity-75'
+                    : 'hover:bg-[#EFECE4]/60 dark:hover:bg-white/[0.03]'
+                }`}
               >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -416,6 +459,17 @@ export function ActiveStrategiesPage() {
                         : '—'}
                     </div>
                   </div>
+                  {settledEmpty && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleDismiss(e, snap.address)}
+                      title="Remove from list"
+                      aria-label="Remove empty bot from list"
+                      className="rounded p-1 text-[#57585C] hover:bg-black/10 hover:text-[#111214] dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-[#F2EFE9]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
                   <ArrowRight className="h-4 w-4 text-[#57585C]" />
                 </div>
               </Link>
