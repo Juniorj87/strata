@@ -78,19 +78,31 @@ function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; gros
   return { fills, grossAseWei };
 }
 
-export async function loadLeaderboard(extraAddresses: string[] = []): Promise<LeaderboardSnapshot> {
-  const heads = await fetchHeads();
-  let fromBlock = Math.max(0, heads.finalized - 250_000);
+let cachedLeaderboard: { at: number; value: LeaderboardSnapshot } | null = null;
+const LEADERBOARD_CACHE_TTL_MS = 45_000;
 
-  try {
-    const recent = await fetchRecentContracts(400, 0);
-    const hubHex = toHexAddress(STRATA_HUB);
-    const hub = recent.find((c) => toHexAddress(c.address) === hubHex);
-    if (hub && Number.isFinite(hub.deployBlock)) {
-      fromBlock = Number(hub.deployBlock);
-    }
-  } catch {
-    // keep bounded lookback
+export async function loadLeaderboard(
+  extraAddresses: string[] = [],
+  forceRefresh = false,
+): Promise<LeaderboardSnapshot> {
+  if (
+    !forceRefresh &&
+    cachedLeaderboard &&
+    Date.now() - cachedLeaderboard.at < LEADERBOARD_CACHE_TTL_MS &&
+    extraAddresses.length === 0
+  ) {
+    return cachedLeaderboard.value;
+  }
+
+  const [heads, recent] = await Promise.all([
+    fetchHeads(),
+    fetchRecentContracts(400, 0).catch(() => []),
+  ]);
+  let fromBlock = Math.max(0, heads.finalized - 250_000);
+  const hubHex = toHexAddress(STRATA_HUB);
+  const hub = recent.find((c) => toHexAddress(c.address) === hubHex);
+  if (hub && Number.isFinite(hub.deployBlock)) {
+    fromBlock = Number(hub.deployBlock);
   }
 
   const candidates = new Map<string, { owner: string; template: string; poolId: string }>();
@@ -103,7 +115,7 @@ export async function loadLeaderboard(extraAddresses: string[] = []): Promise<Le
         fromBlock,
         toBlock: heads.finalized,
       }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
     ]);
 
     for (const log of logs) {
@@ -144,9 +156,11 @@ export async function loadLeaderboard(extraAddresses: string[] = []): Promise<Le
   const entries = Array.from(candidates.entries()).slice(0, 48);
   const snapshots: { addr: string; meta: { owner: string; template: string; poolId: string }; snap: OnChainStrategySnapshot }[] = [];
 
-  for (let i = 0; i < entries.length; i += 6) {
-    const batch = entries.slice(i, i + 6);
-    const results = await Promise.allSettled(batch.map(([addr]) => inspectOnChainStrategy(addr)));
+  for (let i = 0; i < entries.length; i += 12) {
+    const batch = entries.slice(i, i + 12);
+    const results = await Promise.allSettled(
+      batch.map(([addr]) => inspectOnChainStrategy(addr, { includeEvents: false, includeSource: true })),
+    );
     results.forEach((res, idx) => {
       if (res.status === 'fulfilled') {
         snapshots.push({ addr: batch[idx][0], meta: batch[idx][1], snap: res.value });
@@ -216,7 +230,7 @@ export async function loadLeaderboard(extraAddresses: string[] = []): Promise<Le
   const wallets = Array.from(walletMap.values()).sort((a, b) => b.points - a.points || b.fills - a.fills);
   strategyRows.sort((a, b) => b.fills - a.fills || Number(b.grossAseWei - a.grossAseWei));
 
-  return {
+  const snapshot: LeaderboardSnapshot = {
     wallets,
     strategies: strategyRows,
     fromBlock,
@@ -224,4 +238,6 @@ export async function loadLeaderboard(extraAddresses: string[] = []): Promise<Le
     skippedUnverified,
     loadedAt: Date.now(),
   };
+  cachedLeaderboard = { at: Date.now(), value: snapshot };
+  return snapshot;
 }

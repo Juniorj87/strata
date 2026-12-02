@@ -46,25 +46,32 @@ export function ActiveStrategiesPage() {
   const refreshAll = async () => {
     setLoading(true);
     try {
-      const [poolList, results] = await Promise.all([
-        fetchLivePools().catch(() => [] as MarketPool[]),
+      const poolsPromise = fetchLivePools().catch(() => [] as MarketPool[]);
+      const results =
         strategies.length > 0
-          ? Promise.allSettled(strategies.map((s) => inspectOnChainStrategy(s.address)))
-          : Promise.resolve([] as PromiseSettledResult<OnChainStrategySnapshot>[]),
-      ]);
-      setPools(poolList);
+          ? await Promise.allSettled(
+              strategies.map((s) =>
+                inspectOnChainStrategy(s.address, { includeEvents: false, includeSource: false }),
+              ),
+            )
+          : ([] as PromiseSettledResult<OnChainStrategySnapshot>[]);
+
       setSnapshots(
         results
           .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
           .map((r) => r.value),
       );
+      setLoading(false);
+
+      const poolList = await poolsPromise;
+      setPools(poolList);
 
       if (address) {
         const seen = new Map<
           string,
           { symbol: string; tokenAddress: string; decimals: number; priceAsePerToken: number }
         >();
-        for (const p of poolList) {
+        for (const p of poolList.slice(0, 32)) {
           const hex = toHexAddress(p.tokenAddress);
           if (!seen.has(hex)) {
             seen.set(hex, {
@@ -101,8 +108,8 @@ export function ActiveStrategiesPage() {
           decimals: number;
           valueAse: number;
         }[] = [];
-        for (let i = 0; i < uniqueTokens.length; i += 8) {
-          const batch = uniqueTokens.slice(i, i + 8);
+        for (let i = 0; i < uniqueTokens.length; i += 16) {
+          const batch = uniqueTokens.slice(i, i + 16);
           const bals = await Promise.all(
             batch.map((p) => fetchTokenBalance(p.tokenAddress, address)),
           );

@@ -983,9 +983,18 @@ export interface OnChainStrategySnapshot {
   }[];
 }
 
-const INSPECT_TIMEOUT_MS = 9000;
+const INSPECT_TIMEOUT_MS = 4500;
 
-export async function inspectOnChainStrategy(contractAddr: string): Promise<OnChainStrategySnapshot> {
+export interface InspectStrategyOptions {
+  includeEvents?: boolean;
+  includeSource?: boolean;
+}
+
+export async function inspectOnChainStrategy(
+  contractAddr: string,
+  options: InspectStrategyOptions = {},
+): Promise<OnChainStrategySnapshot> {
+  const { includeEvents = true, includeSource = true } = options;
   const ase1 = toAse1(contractAddr);
   const hex = toHexAddress(contractAddr);
 
@@ -995,7 +1004,9 @@ export async function inspectOnChainStrategy(contractAddr: string): Promise<OnCh
     withDeadline(viewContract<Record<string, string>>(ase1, 'getStatus', []), INSPECT_TIMEOUT_MS, {}),
     withDeadline(viewContract<Record<string, string>>(ase1, 'getConfig', []), INSPECT_TIMEOUT_MS, {}),
     withDeadline(fetchAccountDetails(ase1), INSPECT_TIMEOUT_MS, null),
-    withDeadline(fetchContractSource(ase1), INSPECT_TIMEOUT_MS, ''),
+    includeSource
+      ? withDeadline(fetchContractSource(ase1), INSPECT_TIMEOUT_MS, '')
+      : Promise.resolve(''),
   ]);
 
   const rawStatus =
@@ -1027,7 +1038,7 @@ export async function inspectOnChainStrategy(contractAddr: string): Promise<OnCh
     tokenAddress ? fetchTokenBalance(tokenAddress, ase1) : Promise.resolve(0n),
     // Bounded to the last 1,500 blocks with a hard deadline inside the helper;
     // the gateway does not answer wide eth_getLogs ranges.
-    fetchContractEvents(ase1, undefined, 1500),
+    includeEvents ? fetchContractEvents(ase1, undefined, 1500) : Promise.resolve([]),
   ]);
 
   const cronJob = cronJobRes.status === 'fulfilled' ? cronJobRes.value : null;

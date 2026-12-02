@@ -405,6 +405,18 @@ export async function waitForConfirmation(
   });
 }
 
+let cachedHeads: { at: number; value: Heads } | null = null;
+let explorerDownUntil = 0;
+
+async function getCachedHeads(client: AsentumClient): Promise<Heads> {
+  if (cachedHeads && Date.now() - cachedHeads.at < 3000) {
+    return cachedHeads.value;
+  }
+  const heads = await withTimeout(client.getHeads(), 4000, 'block head request');
+  cachedHeads = { at: Date.now(), value: heads };
+  return heads;
+}
+
 export async function fetchContractEvents(
   contractAddress: string,
   eventName?: string,
@@ -416,7 +428,7 @@ export async function fetchContractEvents(
   // The public gateway frequently never answers an unbounded eth_getLogs call,
   // so the scan is capped by both block range and a hard deadline.
   try {
-    const heads = await withTimeout(client.getHeads(), 5000, 'block head request');
+    const heads = await getCachedHeads(client);
     const toBlock = heads.tip;
     const fromBlock = Math.max(0, toBlock - Math.min(lookbackBlocks, 1500));
     return await withTimeout(
@@ -426,7 +438,7 @@ export async function fetchContractEvents(
         toBlock,
         topics,
       }),
-      5000,
+      4000,
       'event log scan',
     );
   } catch {
@@ -491,49 +503,64 @@ function explorerApiBase(): string {
 }
 
 export async function fetchRecentContracts(limit = 300, offset = 0): Promise<IndexedContractRow[]> {
+  if (Date.now() < explorerDownUntil) return [];
   try {
     const res = await withTimeout(
       fetch(`${explorerApiBase()}/indexer/contracts?limit=${limit}&offset=${offset}`),
-      5000,
+      3500,
       'contracts index',
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (res.status >= 500) explorerDownUntil = Date.now() + 60_000;
+      return [];
+    }
     const data = await res.json();
     const list: IndexedContractRow[] = Array.isArray(data?.contracts) ? data.contracts : [];
     return [...list].sort((a, b) => Number(b.deployBlock || 0) - Number(a.deployBlock || 0));
   } catch {
+    explorerDownUntil = Date.now() + 60_000;
     return [];
   }
 }
 
 export async function fetchAddressTxs(address: string, size = 80): Promise<IndexedTxRow[]> {
+  if (Date.now() < explorerDownUntil) return [];
   try {
     const hex = toHexAddress(address);
     const res = await withTimeout(
       fetch(`${explorerApiBase()}/indexer/address/${hex}/txs?page=1&size=${size}`),
-      5000,
+      3500,
       'address txs',
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (res.status >= 500) explorerDownUntil = Date.now() + 60_000;
+      return [];
+    }
     const data = await res.json();
     return Array.isArray(data?.rows) ? data.rows : [];
   } catch {
+    explorerDownUntil = Date.now() + 60_000;
     return [];
   }
 }
 
 export async function fetchAddressTransfers(address: string, size = 100): Promise<IndexedTransferRow[]> {
+  if (Date.now() < explorerDownUntil) return [];
   try {
     const hex = toHexAddress(address);
     const res = await withTimeout(
       fetch(`${explorerApiBase()}/indexer/address/${hex}/transfers?page=1&size=${size}`),
-      5000,
+      3500,
       'address transfers',
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (res.status >= 500) explorerDownUntil = Date.now() + 60_000;
+      return [];
+    }
     const data = await res.json();
     return Array.isArray(data?.rows) ? data.rows : [];
   } catch {
+    explorerDownUntil = Date.now() + 60_000;
     return [];
   }
 }
