@@ -11,6 +11,11 @@ export default defineConfig(() => {
       changeOrigin: true,
       rewrite: (p: string) => p.replace(/^\/api\/explorer/, '/api'),
     },
+    '/api/asepad': {
+      target: 'https://api.asepad.fun',
+      changeOrigin: true,
+      rewrite: (p: string) => p.replace(/^\/api\/asepad/, ''),
+    },
   };
   return {
     plugins: [

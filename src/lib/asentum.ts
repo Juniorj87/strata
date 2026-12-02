@@ -23,6 +23,7 @@ export const CRON_REGISTRY_ASE1 = 'ase1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqxgkr943';
 export const AURAS_AMM = '0xcc1c9029cfe92004bca76c013cef2fdaa75351a2';
 export const ASEDEX_AMM = '0xc3833b73eb30242289e533b3e97c4b72b97e24e9';
 export const ASEPAD_API_URL = 'https://api.asepad.fun';
+export const ASEPAD_FETCH_URL = typeof window !== 'undefined' ? '/api/asepad' : ASEPAD_API_URL;
 export const STRATA_HUB = 'ase1utdzul2gxdw4c60fr7fcphghlak63sjf8mqnut';
 export const FEE_COLLECTOR_ASE1 = 'ase1eez0empgn9265wgh6z2qe92w2gfh94wtkhglx5';
 export const FEE_COLLECTOR_HEX = '0xce44fcec289955aa3917d0940c954e521372d5cb';

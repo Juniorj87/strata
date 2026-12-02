@@ -1,6 +1,6 @@
 import {
   ASEDEX_AMM,
-  ASEPAD_API_URL,
+  ASEPAD_FETCH_URL,
   AURAS_AMM,
   NATIVE_TOKEN,
   toHexAddress,
@@ -173,7 +173,7 @@ async function fetchAsePadTokenDirectory(): Promise<
 > {
   const map = new Map(KNOWN_TESTNET_TOKENS);
   try {
-    const res = await fetch(`${ASEPAD_API_URL}/api/tokens`);
+    const res = await fetch(`${ASEPAD_FETCH_URL}/api/tokens`);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.tokens)) {
@@ -325,7 +325,7 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
   // Fetch top-traded pools directly from AsePad indexer sorted by 24h ASE volume
   const fetchTopTradedIndexedPools = async (): Promise<MarketPool[]> => {
     try {
-      const res = await fetch(`${ASEPAD_API_URL}/api/pools?sort=vol24&limit=150`);
+      const res = await fetch(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
       if (!res.ok) return [];
       const data = await res.json();
       const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
@@ -453,7 +453,7 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
 export async function fetchPoolCandles(ammAddress: string, poolId: string): Promise<CandleBar[]> {
   try {
     const poolKey = `${toHexAddress(ammAddress)}:${poolId}`;
-    const res = await fetch(`${ASEPAD_API_URL}/api/candles?pool=${encodeURIComponent(poolKey)}`);
+    const res = await fetch(`${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(poolKey)}`);
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.candles) ? data.candles : [];
@@ -482,7 +482,7 @@ export async function fetchPoolTrades(
   try {
     const poolKey = `${toHexAddress(ammAddress)}:${poolId}`;
     const res = await fetch(
-      `${ASEPAD_API_URL}/api/trades?pool=${encodeURIComponent(poolKey)}&limit=${limit}`,
+      `${ASEPAD_FETCH_URL}/api/trades?pool=${encodeURIComponent(poolKey)}&limit=${limit}`,
     );
     if (!res.ok) return [];
     const data = await res.json();
