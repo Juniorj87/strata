@@ -70,6 +70,14 @@ function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; gros
     }
   }
 
+  if (grossAseWei === 0n) {
+    const rs = snap.rawStatus || {};
+    grossAseWei =
+      safeBig(rs.spentAseWei) +
+      safeBig(rs.buySpentAseWei) +
+      safeBig(rs.earnedAseWei || rs.earned);
+  }
+
   const statusFills = Number(
     snap.rawStatus.legs || snap.rawStatus.ticks || snap.rawStatus.fills || snap.rawStatus.cycles || 0,
   );
