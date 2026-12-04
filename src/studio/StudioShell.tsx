@@ -5,12 +5,14 @@ import {
   Eye,
   Menu,
   Moon,
+  Sparkles,
   Sun,
   Wallet,
   X,
 } from 'lucide-react';
 import { StrataEmblem } from '../ui/StrataEmblem';
 import { WalletSheet } from '../ui/WalletSheet';
+import { AiCopilotDrawer } from '../ui/AiCopilotDrawer';
 import { useWallet } from '../context/WalletContext';
 import { useTheme } from '../context/ThemeContext';
 import { shortAddress } from '../lib/asentum';
@@ -40,8 +42,15 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   const { mode, address, heads, setWalletModalOpen, disconnect } = useWallet();
   const [moreOpen, setMoreOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
+
+  useEffect(() => {
+    const onOpenAi = () => setAiOpen(true);
+    window.addEventListener('strata:open-ai', onOpenAi);
+    return () => window.removeEventListener('strata:open-ai', onOpenAi);
+  }, []);
 
   useEffect(() => {
     setMoreOpen(false);
@@ -130,6 +139,16 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 Block {heads.tip.toLocaleString()}
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              className="inline-flex items-center gap-1.5 border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
+              title="Open STRATA AI Copilot"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#D9481F]" />
+              <span className="hidden sm:inline">AI</span>
+            </button>
 
             <button
               type="button"
@@ -239,6 +258,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <WalletSheet />
+      <AiCopilotDrawer open={aiOpen} onClose={() => setAiOpen(false)} />
     </div>
   );
 }

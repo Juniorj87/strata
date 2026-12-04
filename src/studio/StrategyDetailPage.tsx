@@ -5,10 +5,12 @@ import {
   ArrowLeft,
   ExternalLink,
   Fuel,
+  Loader2,
   PauseCircle,
   Power,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
@@ -33,7 +35,13 @@ import {
   OnChainStrategySnapshot,
   StrategyPnlSummary,
 } from '../lib/strategies';
-import { fetchLivePools } from '../lib/venues';
+import { fetchLivePools, MarketPool } from '../lib/venues';
+import {
+  askAiCopilot,
+  buildBotDiagnosticContext,
+  isAiConfigured,
+} from '../lib/aiCopilot';
+import { openAiCopilotDrawer } from '../ui/AiCopilotDrawer';
 import { closeBot, CloseBotStepResult } from '../lib/botLifecycle';
 import { toHexAddress } from '../lib/asentum';
 import { StateLabel } from '../ui/StateLabel';
@@ -65,6 +73,10 @@ export function StrategyDetailPage() {
   const [closeStatus, setCloseStatus] = useState('');
   const [closeError, setCloseError] = useState('');
   const [closeSteps, setCloseSteps] = useState<CloseBotStepResult[]>([]);
+  const [matchedPool, setMatchedPool] = useState<MarketPool | null>(null);
+  const [aiDiagnosis, setAiDiagnosis] = useState('');
+  const [aiDiagnosing, setAiDiagnosing] = useState(false);
+  const [aiDiagError, setAiDiagError] = useState('');
 
   const loadSnapshot = useCallback(async () => {
     if (!contractParam) return;
@@ -81,6 +93,7 @@ export function StrategyDetailPage() {
           (data.tokenAddress && toHexAddress(p.tokenAddress) === toHexAddress(data.tokenAddress)) ||
           (data.poolId && p.id === data.poolId && p.ammAddress.toLowerCase() === data.ammAddress.toLowerCase()),
       );
+      setMatchedPool(pool || null);
       setPnl(computeStrategyPnl(data, pool?.priceAsePerToken || 0, pool?.decimals || 18));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to read strategy state.');
@@ -253,6 +266,46 @@ export function StrategyDetailPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={aiDiagnosing}
+            onClick={async () => {
+              if (!isAiConfigured()) {
+                openAiCopilotDrawer(
+                  `Объясни состояние бота ${snap.address} (${def.name}) и почему у него ${trades} сделок.`,
+                );
+                return;
+              }
+              setAiDiagnosing(true);
+              setAiDiagError('');
+              try {
+                const ctx = buildBotDiagnosticContext(snap, matchedPool);
+                const reply = await askAiCopilot(
+                  [
+                    {
+                      role: 'user',
+                      content:
+                        'Проанализируй этого бота: работает ли он, почему есть или нет сделок, на какой цене сработает триггер, и достаточно ли Gas Escrow. Ответь кратко и по делу.',
+                    },
+                  ],
+                  ctx,
+                );
+                setAiDiagnosis(reply);
+              } catch (err) {
+                setAiDiagError(err instanceof Error ? err.message : 'AI diagnosis failed.');
+              } finally {
+                setAiDiagnosing(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 border border-[#D9481F]/40 bg-[#D9481F]/10 px-3 py-2 text-xs font-medium text-[#D9481F] hover:bg-[#D9481F]/15 disabled:opacity-50"
+          >
+            {aiDiagnosing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{aiDiagnosing ? 'Analyzing…' : 'Diagnose with AI'}</span>
+          </button>
+          <button
+            type="button"
             onClick={loadSnapshot}
             className="inline-flex items-center gap-1.5 border border-black/15 bg-white px-3 py-2 text-xs font-medium hover:bg-[#EFECE4] dark:border-white/15 dark:bg-[#1A1A17]"
           >
@@ -273,6 +326,34 @@ export function StrategyDetailPage() {
           </button>
         </div>
       </div>
+
+      {(aiDiagnosis || aiDiagError) && (
+        <div className="border border-[#D9481F]/30 bg-white p-5 dark:bg-[#1A1A17] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#D9481F]">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI Bot Diagnosis</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAiDiagnosis('');
+                setAiDiagError('');
+              }}
+              className="text-xs text-[#57585C] hover:text-[#111214] dark:text-neutral-400 dark:hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+          {aiDiagError ? (
+            <p className="text-xs text-[#C22727] dark:text-red-400">{aiDiagError}</p>
+          ) : (
+            <p className="text-xs whitespace-pre-wrap leading-relaxed text-[#111214] dark:text-[#F2EFE9]">
+              {aiDiagnosis}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Separated Ledger Row: Trading Capital vs Cron Escrow vs Runs */}
       <div className="grid grid-cols-1 divide-y divide-black/10 border border-black/10 bg-white dark:divide-white/10 dark:border-white/10 dark:bg-[#1A1A17] sm:grid-cols-2 lg:grid-cols-5 sm:divide-y-0 sm:divide-x">

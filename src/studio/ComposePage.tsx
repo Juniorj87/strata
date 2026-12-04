@@ -7,11 +7,17 @@ import {
   ExternalLink,
   Loader2,
   Search,
+  Sparkles,
   Wallet,
   X,
   XCircle,
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
+import {
+  isAiConfigured,
+  suggestStrategyWithAi,
+} from '../lib/aiCopilot';
+import { openAiCopilotDrawer } from '../ui/AiCopilotDrawer';
 import {
   buildStrategyDeploymentPlan,
   formatRuleSentence,
@@ -215,13 +221,30 @@ export function ComposePage() {
   const [deployedAddress, setDeployedAddress] = useState('');
   const [txHashes, setTxHashes] = useState<{ label: string; hash: string }[]>([]);
 
+  const [aiGoal, setAiGoal] = useState('');
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiDraftNote, setAiDraftNote] = useState('');
+  const [aiDraftError, setAiDraftError] = useState('');
+  const pendingAiParamsRef = React.useRef<Record<string, string> | null>(null);
+  const pendingAiEscrowRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    const defaults: Record<string, string> = {};
-    for (const p of strategy.params) {
-      defaults[p.key] = p.defaultValue;
+    if (pendingAiParamsRef.current) {
+      setParamValues(pendingAiParamsRef.current);
+      pendingAiParamsRef.current = null;
+    } else {
+      const defaults: Record<string, string> = {};
+      for (const p of strategy.params) {
+        defaults[p.key] = p.defaultValue;
+      }
+      setParamValues(defaults);
     }
-    setParamValues(defaults);
-    setGasEscrowAse(strategy.defaultEscrowAse);
+    if (pendingAiEscrowRef.current) {
+      setGasEscrowAse(pendingAiEscrowRef.current);
+      pendingAiEscrowRef.current = null;
+    } else {
+      setGasEscrowAse(strategy.defaultEscrowAse);
+    }
     setDeployStage('idle');
     setDeployError('');
   }, [strategy]);
@@ -538,6 +561,65 @@ export function ComposePage() {
           </Link>
         )}
       </div>
+
+      {/* AI Strategy Copilot Bar */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!aiGoal.trim() || aiDrafting) return;
+          if (!isAiConfigured()) {
+            openAiCopilotDrawer();
+            return;
+          }
+          setAiDrafting(true);
+          setAiDraftError('');
+          setAiDraftNote('');
+          try {
+            const suggestion = await suggestStrategyWithAi(aiGoal.trim(), pools);
+            if (suggestion.poolKey) {
+              setSelectedPoolKey(suggestion.poolKey);
+            }
+            if (suggestion.templateId === strategyId) {
+              setParamValues(suggestion.paramValues);
+              setGasEscrowAse(suggestion.gasEscrowAse);
+            } else {
+              pendingAiParamsRef.current = suggestion.paramValues;
+              pendingAiEscrowRef.current = suggestion.gasEscrowAse;
+              handleSelectStrategy(suggestion.templateId);
+            }
+            setAiDraftNote(suggestion.rationale);
+          } catch (err) {
+            setAiDraftError(err instanceof Error ? err.message : 'Could not draft strategy with AI.');
+          } finally {
+            setAiDrafting(false);
+          }
+        }}
+        className="border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-[#1A1A17] space-y-2"
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D9481F] shrink-0">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI Copilot</span>
+          </div>
+          <input
+            type="text"
+            value={aiGoal}
+            onChange={(e) => setAiGoal(e.target.value)}
+            placeholder="Describe your bot goal (e.g. 'Buy NOVA every 5 min with 10 ASE' or 'Sell 50 ZEPH at +15%')"
+            className="flex-1 border border-black/15 bg-[#F7F5F0] px-3 py-2 text-xs focus:outline-none dark:border-white/15 dark:bg-[#111210]"
+          />
+          <button
+            type="submit"
+            disabled={aiDrafting || !aiGoal.trim() || pools.length === 0}
+            className="inline-flex items-center justify-center gap-1.5 bg-[#111214] px-4 py-2 text-xs font-medium text-[#F7F5F0] hover:bg-[#2a2b2f] disabled:opacity-40 dark:bg-[#F2EFE9] dark:text-[#111210] whitespace-nowrap"
+          >
+            {aiDrafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+            <span>{aiDrafting ? 'Drafting…' : isAiConfigured() ? 'Draft with AI' : 'Connect AI Key'}</span>
+          </button>
+        </div>
+        {aiDraftNote && <p className="text-xs text-[#18794E] dark:text-emerald-400">{aiDraftNote}</p>}
+        {aiDraftError && <p className="text-xs text-[#C22727] dark:text-red-400">{aiDraftError}</p>}
+      </form>
 
       {/* Strategy Selector Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, Moon, RotateCcw, Sun, Upload, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Moon, RotateCcw, Sparkles, Sun, Upload, XCircle } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useWallet } from '../context/WalletContext';
+import {
+  AI_PROVIDER_PRESETS,
+  AiConfig,
+  AiProviderId,
+  askAiCopilot,
+  getAiConfig,
+  setAiConfig,
+} from '../lib/aiCopilot';
 import {
   CHAIN_ID,
   DEFAULT_RPC_URL,
@@ -21,6 +29,53 @@ export function SettingsPage() {
   const [rpcStatus, setRpcStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingRpc, setTestingRpc] = useState(false);
   const [importMessage, setImportMessage] = useState('');
+
+  const [aiCfg, setAiCfg] = useState<AiConfig>(() => getAiConfig());
+  const [aiStatus, setAiStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingAi, setTestingAi] = useState(false);
+
+  const handleAiProviderChange = (provider: AiProviderId) => {
+    const preset = AI_PROVIDER_PRESETS[provider];
+    setAiCfg((prev) => ({
+      ...prev,
+      provider,
+      model: preset.defaultModel,
+      baseUrl: preset.defaultBaseUrl,
+    }));
+    setAiStatus(null);
+  };
+
+  const handleSaveAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiStatus(null);
+    const cleaned: AiConfig = {
+      ...aiCfg,
+      apiKey: aiCfg.apiKey.trim(),
+      model: aiCfg.model.trim() || AI_PROVIDER_PRESETS[aiCfg.provider].defaultModel,
+      baseUrl: aiCfg.baseUrl.trim() || AI_PROVIDER_PRESETS[aiCfg.provider].defaultBaseUrl,
+    };
+    setAiConfig(cleaned);
+    if (cleaned.provider !== 'custom' && !cleaned.apiKey) {
+      setAiStatus({ ok: true, message: 'Cleared API key from browser storage.' });
+      return;
+    }
+    setTestingAi(true);
+    try {
+      const reply = await askAiCopilot(
+        [{ role: 'user', content: 'Reply with exactly: OK' }],
+        undefined,
+        cleaned,
+      );
+      setAiStatus({ ok: true, message: `Connected and saved (${cleaned.model}). Reply: ${reply.slice(0, 40)}` });
+    } catch (err) {
+      setAiStatus({
+        ok: false,
+        message: `Saved locally, but test failed: ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    } finally {
+      setTestingAi(false);
+    }
+  };
 
   const handleSaveRpc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,6 +266,127 @@ export function SettingsPage() {
         </div>
 
         {importMessage && <p className="text-xs text-[#D9481F]">{importMessage}</p>}
+      </section>
+
+      <section className="border border-black/10 bg-white p-6 dark:border-white/10 dark:bg-[#1A1A17] space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#D9481F]" />
+              <span>AI Copilot (BYOK · Free Tier Friendly)</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-[#57585C] dark:text-neutral-400">
+              Your API key stays in your browser&apos;s localStorage and calls your chosen provider directly.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveAi} className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-[#57585C] dark:text-neutral-400 mb-1">
+                Provider
+              </label>
+              <select
+                value={aiCfg.provider}
+                onChange={(e) => handleAiProviderChange(e.target.value as AiProviderId)}
+                className="w-full border border-black/15 bg-[#F7F5F0] px-3 py-2 text-xs dark:border-white/15 dark:bg-[#111210]"
+              >
+                {Object.values(AI_PROVIDER_PRESETS).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#57585C] dark:text-neutral-400 mb-1">
+                Model
+              </label>
+              <input
+                type="text"
+                value={aiCfg.model}
+                onChange={(e) => setAiCfg((prev) => ({ ...prev, model: e.target.value }))}
+                placeholder={AI_PROVIDER_PRESETS[aiCfg.provider].defaultModel}
+                className="w-full border border-black/15 bg-[#F7F5F0] px-3 py-2 font-mono text-xs dark:border-white/15 dark:bg-[#111210]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#57585C] dark:text-neutral-400 mb-1">
+              API Key <span className="font-normal">({AI_PROVIDER_PRESETS[aiCfg.provider].freeTierHint})</span>
+            </label>
+            <input
+              type="password"
+              value={aiCfg.apiKey}
+              onChange={(e) => setAiCfg((prev) => ({ ...prev, apiKey: e.target.value }))}
+              placeholder={AI_PROVIDER_PRESETS[aiCfg.provider].keyPlaceholder}
+              autoComplete="off"
+              className="w-full border border-black/15 bg-[#F7F5F0] px-3.5 py-2 font-mono text-xs dark:border-white/15 dark:bg-[#111210]"
+            />
+          </div>
+
+          {aiCfg.provider === 'custom' && (
+            <div>
+              <label className="block text-xs font-medium text-[#57585C] dark:text-neutral-400 mb-1">
+                OpenAI-Compatible Base URL
+              </label>
+              <input
+                type="url"
+                value={aiCfg.baseUrl}
+                onChange={(e) => setAiCfg((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                placeholder="http://localhost:11434/v1"
+                className="w-full border border-black/15 bg-[#F7F5F0] px-3.5 py-2 font-mono text-xs dark:border-white/15 dark:bg-[#111210]"
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={testingAi}
+              className="bg-[#D9481F] px-4 py-2 text-xs font-medium text-white hover:bg-[#BD3B16] disabled:opacity-50"
+            >
+              {testingAi ? 'Testing…' : 'Test & Save AI Key'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const cleared = { ...aiCfg, apiKey: '' };
+                setAiCfg(cleared);
+                setAiConfig(cleared);
+                setAiStatus({ ok: true, message: 'API key cleared.' });
+              }}
+              className="border border-black/15 px-3.5 py-2 text-xs font-medium hover:bg-[#EFECE4] dark:border-white/15 dark:hover:bg-white/5"
+            >
+              Clear Key
+            </button>
+          </div>
+        </form>
+
+        {aiStatus && (
+          <div
+            className={`flex items-start gap-2 text-xs ${
+              aiStatus.ok ? 'text-[#18794E] dark:text-emerald-400' : 'text-[#C22727] dark:text-red-400'
+            }`}
+          >
+            {aiStatus.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
+            <span>{aiStatus.message}</span>
+          </div>
+        )}
+
+        <div className="border-t border-black/10 pt-3 dark:border-white/10">
+          <div className="text-xs font-medium text-[#57585C] dark:text-neutral-400">
+            External AI Agents (Asentum MCP)
+          </div>
+          <p className="mt-1 text-xs text-[#57585C] dark:text-neutral-400">
+            Connect Claude Code, Cursor, Codex, or Gemini CLI directly to Asentum Testnet:
+          </p>
+          <pre className="mt-2 overflow-x-auto border border-black/10 bg-[#F7F5F0] px-3 py-2 font-mono text-[11px] dark:border-white/10 dark:bg-[#111210]">
+            npx -y @asentum/mcp
+          </pre>
+        </div>
       </section>
     </div>
   );
