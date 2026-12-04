@@ -6,6 +6,7 @@ import {
   computeStrategyPnl,
   getStrategyDefinition,
   getStrategyRuns,
+  getStrategyTradesCount,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
   OnChainStrategyState,
@@ -375,6 +376,8 @@ export function ActiveStrategiesPage() {
             const def = getStrategyDefinition(snap.template);
             const tracked = strategies.find((s) => s.address === snap.address);
             const runs = getStrategyRuns(snap.rawStatus, snap.cronJob);
+            const trades = getStrategyTradesCount(snap);
+            const isSignalOnly = snap.template === 'momentum-signal';
             const nextRunMs = Number(snap.cronJob?.nextRunAt || '0');
             const pool = pools.find(
               (p) =>
@@ -424,15 +427,22 @@ export function ActiveStrategiesPage() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[#57585C] dark:text-neutral-400">Runs</div>
-                    <div className="mt-0.5 font-mono tabular-nums">{runs}</div>
+                    <div className="text-[#57585C] dark:text-neutral-400">Checks / Trades</div>
+                    <div className="mt-0.5 font-mono tabular-nums">
+                      {runs}
+                      <span className="text-[#57585C] dark:text-neutral-400">
+                        {isSignalOnly ? ' · signal' : ` · ${trades} ${trades === 1 ? 'trade' : 'trades'}`}
+                      </span>
+                    </div>
                   </div>
                   <div className="text-right">
                     <div className="text-[#57585C] dark:text-neutral-400">PnL</div>
                     <div className={`mt-0.5 font-mono tabular-nums ${pnlClass}`}>
-                      {pnl.hasTrades
-                        ? `${pnlSign}${pnl.pnlAse.toFixed(4)} ASE (${pnlSign}${pnl.pnlPct.toFixed(2)}%)`
-                        : '0.0000 ASE'}
+                      {isSignalOnly
+                        ? '—'
+                        : pnl.hasTrades
+                          ? `${pnlSign}${pnl.pnlAse.toFixed(4)} ASE (${pnlSign}${pnl.pnlPct.toFixed(2)}%)`
+                          : 'No trades'}
                     </div>
                   </div>
                   <div className="text-right">

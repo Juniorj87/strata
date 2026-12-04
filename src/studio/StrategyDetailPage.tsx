@@ -28,6 +28,7 @@ import {
   formatIntervalHuman,
   getStrategyDefinition,
   getStrategyRuns,
+  getStrategyTradesCount,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
   StrategyPnlSummary,
@@ -206,6 +207,8 @@ export function StrategyDetailPage() {
 
   const def = getStrategyDefinition(snap.template);
   const runs = getStrategyRuns(snap.rawStatus, snap.cronJob);
+  const trades = getStrategyTradesCount(snap);
+  const isSignalOnly = snap.template === 'momentum-signal';
   const contractAse = BigInt(snap.contractAseBalanceWei || '0');
   const contractTokens = BigInt(snap.contractTokenBalanceWei || '0');
 
@@ -284,14 +287,20 @@ export function StrategyDetailPage() {
                   : 'text-[#C22727] dark:text-red-400'
             }`}
           >
-            {pnl?.hasTrades
-              ? `${pnl.pnlAse > 0 ? '+' : ''}${pnl.pnlAse.toFixed(4)} ASE`
-              : '0.0000 ASE'}
+            {isSignalOnly
+              ? 'Signal only'
+              : pnl?.hasTrades
+                ? `${pnl.pnlAse > 0 ? '+' : ''}${pnl.pnlAse.toFixed(4)} ASE`
+                : 'No trades yet'}
           </div>
-          {pnl?.hasTrades && (
+          {pnl?.hasTrades ? (
             <div className="mt-0.5 font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums">
               {pnl.pnlPct > 0 ? '+' : ''}
               {pnl.pnlPct.toFixed(2)}%
+            </div>
+          ) : (
+            <div className="mt-0.5 text-xs text-[#57585C] dark:text-neutral-400">
+              {isSignalOnly ? 'Emits alerts only' : 'Waiting for trigger'}
             </div>
           )}
         </div>
@@ -314,8 +323,13 @@ export function StrategyDetailPage() {
           </div>
         </div>
         <div className="p-5">
-          <div className="text-xs text-[#57585C] dark:text-neutral-400">Executions / Schedule</div>
-          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{runs}</div>
+          <div className="text-xs text-[#57585C] dark:text-neutral-400">Checks / Trades</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
+            {runs}
+            <span className="text-sm font-normal text-[#57585C] dark:text-neutral-400">
+              {isSignalOnly ? ' · signal' : ` · ${trades} ${trades === 1 ? 'trade' : 'trades'}`}
+            </span>
+          </div>
           <div className="mt-0.5 text-xs text-[#57585C] dark:text-neutral-400">
             {snap.cronJob
               ? formatIntervalHuman(Number(snap.rawConfig.intervalSec || snap.cronJob.intervalSec || '0'))

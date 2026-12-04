@@ -1014,6 +1014,38 @@ export function getStrategyRuns(
   return best;
 }
 
+export function getStrategyTradesCount(snap: OnChainStrategySnapshot): number {
+  const rs = snap.rawStatus || {};
+  if (snap.template === 'momentum-signal') return 0;
+  if (snap.template === 'dca' || snap.template === 'mean-reversion') {
+    const legs = Number(rs.legs || '0');
+    return Number.isFinite(legs) && legs > 0 ? legs : 0;
+  }
+  if (snap.template === 'twap') {
+    const done = Number(rs.legsDone || '0');
+    return Number.isFinite(done) && done > 0 ? done : 0;
+  }
+  if (snap.template === 'scale') {
+    const done = Number(rs.completedLevels || '0');
+    return Number.isFinite(done) && done > 0 ? done : 0;
+  }
+  if (snap.template === 'grid') {
+    const buys = Math.max(0, Number(rs.buyLevel || '1') - 1);
+    const sells = Math.max(0, Number(rs.sellLevel || '1') - 1);
+    const total = (Number.isFinite(buys) ? buys : 0) + (Number.isFinite(sells) ? sells : 0);
+    if (total > 0) return total;
+    const hasSpent = Number(rs.buySpentAseWei || '0') > 0 || Number(rs.sellSpentWei || '0') > 0;
+    return hasSpent ? 1 : 0;
+  }
+  const hasVolume =
+    Number(rs.earnedAseWei || rs.earned || '0') > 0 ||
+    Number(rs.soldWei || rs.soldTokenWei || '0') > 0 ||
+    Number(rs.spentAseWei || '0') > 0;
+  if (!hasVolume) return 0;
+  const legs = Number(rs.legs || '0');
+  return Number.isFinite(legs) && legs > 0 ? legs : 1;
+}
+
 export async function inspectOnChainStrategy(
   contractAddr: string,
   options: InspectStrategyOptions = {},
