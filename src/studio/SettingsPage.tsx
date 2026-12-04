@@ -376,15 +376,49 @@ export function SettingsPage() {
           </div>
         )}
 
-        <div className="border-t border-black/10 pt-3 dark:border-white/10">
-          <div className="text-xs font-medium text-[#57585C] dark:text-neutral-400">
-            External AI Agents (Asentum MCP)
+        <div className="border-t border-black/10 pt-3 dark:border-white/10 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-[#57585C] dark:text-neutral-400">
+              External AI Agents (Asentum MCP v0.2.0)
+            </div>
+            <div className="flex items-center gap-3 text-[11px]">
+              <a
+                href="https://www.asentum.com/docs/guides/ai-agents-mcp"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#D9481F] hover:underline"
+              >
+                <span>MCP Guide</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="https://www.asentum.com/docs/guides/mcp-other-clients"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#D9481F] hover:underline"
+              >
+                <span>Other Clients</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
           </div>
-          <p className="mt-1 text-xs text-[#57585C] dark:text-neutral-400">
-            Connect Claude Code, Cursor, Codex, or Gemini CLI directly to Asentum Testnet:
+          <p className="text-xs text-[#57585C] dark:text-neutral-400">
+            STRATA AI Copilot already queries Asentum RPC &amp; Explorer live in your browser. For local coding agents
+            (Claude Code, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI, Cline, Zed) with local VM validation &amp;
+            simulation:
           </p>
-          <pre className="mt-2 overflow-x-auto border border-black/10 bg-[#F7F5F0] px-3 py-2 font-mono text-[11px] dark:border-white/10 dark:bg-[#111210]">
-            npx -y @asentum/mcp
+          <pre className="overflow-x-auto border border-black/10 bg-[#F7F5F0] px-3 py-2 font-mono text-[11px] leading-relaxed dark:border-white/10 dark:bg-[#111210]">
+{`# Claude Code / CLI:
+claude mcp add asentum -- npx -y @asentum/mcp
+
+# Codex CLI:
+codex mcp add asentum -- npx -y @asentum/mcp
+
+# Cursor / Claude Desktop / Gemini CLI / Cline (mcpServers JSON):
+{ "mcpServers": { "asentum": { "command": "npx", "args": ["-y", "@asentum/mcp"] } } }
+
+# Shared HTTP mode:
+npx -y @asentum/mcp --http 3333`}
           </pre>
         </div>
       </section>

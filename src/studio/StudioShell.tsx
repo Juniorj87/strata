@@ -133,9 +133,9 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {heads && (
-              <span className="hidden lg:inline-block font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums whitespace-nowrap">
+              <span className="hidden xl:inline-block font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums whitespace-nowrap">
                 Block {heads.tip.toLocaleString()}
               </span>
             )}
@@ -143,7 +143,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setAiOpen(true)}
-              className="inline-flex items-center gap-1.5 border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
+              className="inline-flex shrink-0 items-center gap-1.5 border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
               title="Open STRATA AI Copilot"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#D9481F]" />
@@ -153,7 +153,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden sm:inline-flex border border-black/15 p-2 text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
+              className="hidden sm:inline-flex shrink-0 border border-black/15 p-2 text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
             >
               {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
@@ -170,11 +170,11 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 <span className="hidden sm:inline">Wallet</span>
               </button>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setWalletModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 sm:gap-2 border border-black/15 bg-white px-2.5 py-1.5 sm:px-3 font-mono text-xs text-[#111214] hover:bg-[#EFECE4] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9] dark:hover:bg-white/5 whitespace-nowrap min-w-0"
+                  className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 border border-black/15 bg-white px-2.5 py-1.5 sm:px-3 font-mono text-xs text-[#111214] hover:bg-[#EFECE4] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9] dark:hover:bg-white/5 whitespace-nowrap"
                 >
                   {mode === 'watch' ? (
                     <Eye className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -194,7 +194,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={disconnect}
-                  className="hidden sm:inline-block border border-black/15 px-2.5 py-1.5 text-xs font-medium text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
+                  className="hidden sm:inline-block shrink-0 whitespace-nowrap border border-black/15 px-2.5 py-1.5 text-xs font-medium text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
                 >
                   Disconnect
                 </button>

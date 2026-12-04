@@ -1,10 +1,20 @@
-import { formatAseAmount } from './asentum';
+import {
+  fetchAccountDetails,
+  fetchAddressTxs,
+  fetchContractSource,
+  fetchHeads,
+  formatAseAmount,
+  isValidAddress,
+  toAse1,
+  toHexAddress,
+} from './asentum';
 import { MarketPool } from './venues';
 import {
   computeStrategyPnl,
   getStrategyDefinition,
   getStrategyRuns,
   getStrategyTradesCount,
+  inspectOnChainStrategy,
   OnChainStrategySnapshot,
   STRATEGIES,
 } from './strategies';
@@ -127,7 +137,10 @@ Core Asentum architecture (from Asentum Docs):
 - Post-quantum L1 built end-to-end in JavaScript: ML-DSA-65 (Dilithium3) signatures, Aura + GRANDPA finality (2s target blocks), BLAKE3 code verification.
 - Smart contracts run in Hardened JavaScript (no Solidity, no async/await, no Date/fetch/Math.random). Contract source code is readable on-chain and verified via BLAKE3 codeHash.
 - Native Cron Registry (0x0000000000000000000000000000000000000006): autonomous bots call tick() on schedule. Note: CRON_REGISTRY.getJob returns intervalSec in milliseconds (e.g. 60000 = 60s), and contracts use chain.blockTimestamp in ms.
-- External AI agents can also connect directly to Asentum via MCP: \`npx -y @asentum/mcp\` (supports Claude Code, Cursor, Codex, Gemini CLI, Windsurf, Cline, Zed, OpenClaw; read/simulate/validate need no key).
+- External AI agents can also connect directly to Asentum via MCP: \`npx -y @asentum/mcp\` (v0.2.0+, supports Claude Code, Cursor, VS Code Copilot, Windsurf/Devin, Codex CLI, Gemini CLI, Cline, Zed, and \`--http\` mode).
+  - Read tools (no key needed): \`get_chain_status\`, \`get_account\`, \`get_transaction\`, \`get_receipt\`, \`get_block\`, \`get_contract\`, \`view_call\`, \`list_address_txs\`, \`get_validators\`, \`convert_address\`, \`search_docs\`, \`get_doc\`.
+  - Local VM tools (no key needed): \`validate_contract\` (catches Solidity syntax, async/await, \`Date\`/\`Math.random\`/\`fetch\`, missing \`JSON.stringify\` on objects in storage, \`chain.blockTimestamp\` ms vs sec, unguarded \`init\`), \`simulate_call\`, \`estimate_contract_address\`.
+  - Write tools (opt-in testnet key via \`ASENTUM_KEY_FILE\` or \`ASENTUM_PRIVATE_KEY\`, test first with \`ASENTUM_DRY_RUN=1\`): \`get_wallet\`, \`deploy_contract\`, \`call_contract\`, \`send_ase\`, \`build_unsigned_tx\`, \`submit_signed_tx\`.
 
 STRATA 9 strategy templates & capital model:
 1. dca: Recurring ASE -> Token buy every intervalSec. Holds ASE trading capital + Cron Gas Escrow.
@@ -143,7 +156,8 @@ STRATA 9 strategy templates & capital model:
 Important UX/Diagnostic rules:
 - Always distinguish Cron Checks (ticks) from Executed Trades (legs/swaps). A bot with 50 checks and 0 trades is healthy and waiting for its price trigger!
 - Always distinguish Contract Trading ASE (capital for buys) from Cron Gas Escrow (gas for cron ticks). Token-selling bots intentionally have 0 Contract ASE.
-- Never invent on-chain numbers not present in the provided context. Reply in the same language as the user (Russian or English), concisely and practically.`;
+- Never invent on-chain numbers not present in the provided context. If LIVE ON-CHAIN CONTEXT is provided, analyze those exact balances, bots, checks, trades, and transactions directly.
+- Always reply in the exact same language as the user's latest message (any language: Russian, English, Ukrainian, Spanish, Chinese, etc.), concisely and practically.`;
 
 export async function askAiCopilot(
   messages: AiChatMessage[],
@@ -263,7 +277,7 @@ Return ONLY valid JSON (no markdown fences) matching:
   "poolKey": "<matching poolKey from available pools>",
   "paramValues": { "<paramKey>": "<string value>" },
   "gasEscrowAse": "<string number >= template min>",
-  "rationale": "<2-3 sentences in user's language explaining why these parameters fit and what triggers trades>"
+  "rationale": "<2-3 sentences in the exact same language as User goal explaining why these parameters fit and what triggers trades>"
 }`;
 
   const raw = await askAiCopilot([{ role: 'user', content: prompt }], undefined, overrideConfig);
@@ -345,4 +359,136 @@ export function buildPortfolioDiagnosticContext(
     };
   });
   return JSON.stringify({ botsCount: snapshots.length, bots: items }, null, 2);
+}
+
+/** Extract ase1... or 0x...40-hex addresses mentioned in user text. */
+export function extractAddressesFromText(text: string): string[] {
+  const matches = text.match(/(?:ase1[a-z0-9]{10,}|0x[a-fA-F0-9]{40})/gi) || [];
+  const unique = new Set<string>();
+  for (const m of matches) {
+    if (isValidAddress(m)) {
+      unique.add(toAse1(m));
+    }
+  }
+  return Array.from(unique);
+}
+
+/**
+ * MCP-style live on-chain context builder: queries Asentum RPC + Explorer
+ * for chain status, account details, recent txs, discovered bot contracts,
+ * and live DEX pools for either an address mentioned in chat or the connected wallet.
+ */
+export async function buildAsentumLiveContext(options: {
+  promptText: string;
+  connectedAddress: string | null;
+  trackedStrategyAddresses: string[];
+  pools: MarketPool[];
+}): Promise<string> {
+  const mentioned = extractAddressesFromText(options.promptText);
+  const targetAddress = mentioned[0] || options.connectedAddress;
+
+  const [headsRes, accountRes, txsRes] = await Promise.allSettled([
+    fetchHeads(),
+    targetAddress ? fetchAccountDetails(targetAddress) : Promise.resolve(null),
+    targetAddress ? fetchAddressTxs(targetAddress, 50) : Promise.resolve([]),
+  ]);
+
+  const heads = headsRes.status === 'fulfilled' ? headsRes.value : null;
+  const account = accountRes.status === 'fulfilled' ? accountRes.value : null;
+  const txs = txsRes.status === 'fulfilled' ? txsRes.value : [];
+
+  const isContract = Boolean(
+    account?.codeHash && !/^0x0+$/i.test(account.codeHash) && !/^0+$/i.test(account.codeHash),
+  );
+
+  const candidateContracts = new Set<string>();
+  if (!mentioned[0]) {
+    for (const addr of options.trackedStrategyAddresses) {
+      if (isValidAddress(addr)) candidateContracts.add(toAse1(addr));
+    }
+  }
+  if (isContract && targetAddress) {
+    candidateContracts.add(toAse1(targetAddress));
+  }
+  for (const tx of txs) {
+    if (tx.contract_created && isValidAddress(tx.contract_created)) {
+      candidateContracts.add(toAse1(tx.contract_created));
+    }
+  }
+  for (const addr of mentioned.slice(1)) {
+    candidateContracts.add(addr);
+  }
+
+  const contractList = Array.from(candidateContracts).slice(0, 12);
+  const snapResults = await Promise.allSettled(
+    contractList.map((addr) =>
+      inspectOnChainStrategy(addr, { includeEvents: false, includeSource: false }),
+    ),
+  );
+  const snaps: OnChainStrategySnapshot[] = snapResults
+    .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
+    .map((r) => r.value);
+
+  let inspectedContractSource: string | null = null;
+  if (isContract && targetAddress && snaps.length === 0) {
+    inspectedContractSource = await fetchContractSource(targetAddress).catch(() => null);
+  }
+
+  const payload: Record<string, unknown> = {
+    chain: heads
+      ? {
+          chainId: 1423,
+          tipBlock: Number(heads.tip),
+          finalizedBlock: Number(heads.finalized),
+          finalityLag: Number(heads.tip) - Number(heads.finalized),
+        }
+      : { chainId: 1423 },
+    targetWallet: targetAddress
+      ? {
+          ase1: toAse1(targetAddress),
+          hex: toHexAddress(targetAddress),
+          balanceAse: account?.balance ? formatAseAmount(account.balance, 4) : '0',
+          nonce: account?.nonce ?? null,
+          isContract,
+          recentTxCount: txs.length,
+          recentTxs: txs.slice(0, 8).map((t) => ({
+            hash: t.hash,
+            method: t.method || (t.contract_created ? 'deploy' : 'transfer/call'),
+            status: t.status,
+            to: t.to_addr ? toAse1(t.to_addr) : null,
+            contractCreated: t.contract_created ? toAse1(t.contract_created) : null,
+            timestamp: t.timestamp,
+          })),
+        }
+      : null,
+    bots: snaps.map((snap) => {
+      const pool =
+        options.pools.find(
+          (p) =>
+            p.id === snap.poolId &&
+            p.tokenAddress.toLowerCase() === snap.tokenAddress.toLowerCase(),
+        ) || null;
+      return {
+        address: snap.address,
+        template: snap.template,
+        pair: pool ? `${pool.symbol}/ASE (${snap.venueName})` : `Pool#${snap.poolId}`,
+        spotAse: pool?.priceAsePerToken ?? null,
+        status: snap.status,
+        stopped: snap.stopped,
+        cronChecks: getStrategyRuns(snap.rawStatus, snap.cronJob),
+        executedTrades: getStrategyTradesCount(snap),
+        contractAse: formatAseAmount(snap.contractAseBalanceWei, 4),
+        escrowAse: snap.cronJob ? formatAseAmount(snap.cronJob.escrow, 4) : '0',
+        rawConfig: snap.rawConfig,
+        rawStatus: snap.rawStatus,
+      };
+    }),
+    livePoolsCount: options.pools.length,
+  };
+
+  if (inspectedContractSource) {
+    payload.contractSourcePreview = inspectedContractSource.slice(0, 2500);
+  }
+
+  return JSON.stringify(payload, null, 2);
 }

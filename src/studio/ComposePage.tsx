@@ -562,20 +562,33 @@ export function ComposePage() {
         )}
       </div>
 
-      {/* AI Strategy Copilot Bar */}
+      {/* AI Strategy Drafter Bar */}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!aiGoal.trim() || aiDrafting) return;
+          const goal = aiGoal.trim();
+          if (!goal || aiDrafting) return;
           if (!isAiConfigured()) {
-            openAiCopilotDrawer();
+            openAiCopilotDrawer(goal);
+            return;
+          }
+          const isQuestionOrAudit =
+            /\?$/.test(goal) ||
+            (/\b(мои\s*бот|проанализ|почему|статус|проверь|покажи|my\s*bot|analyze|status|check|explain|why)\b/i.test(
+              goal,
+            ) &&
+              !/\b(dca|grid|twap|scale|limit|купи|прода|создай|сделай|buy|sell|create|draft)\b/i.test(
+                goal,
+              ));
+          if (isQuestionOrAudit) {
+            openAiCopilotDrawer(goal);
             return;
           }
           setAiDrafting(true);
           setAiDraftError('');
           setAiDraftNote('');
           try {
-            const suggestion = await suggestStrategyWithAi(aiGoal.trim(), pools);
+            const suggestion = await suggestStrategyWithAi(goal, pools);
             if (suggestion.poolKey) {
               setSelectedPoolKey(suggestion.poolKey);
             }
@@ -599,13 +612,13 @@ export function ComposePage() {
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D9481F] shrink-0">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>AI Copilot</span>
+            <span>AI Strategy Drafter</span>
           </div>
           <input
             type="text"
             value={aiGoal}
             onChange={(e) => setAiGoal(e.target.value)}
-            placeholder="Describe your bot goal (e.g. 'Buy NOVA every 5 min with 10 ASE' or 'Sell 50 ZEPH at +15%')"
+            placeholder="Describe a strategy to draft (e.g. 'Buy NOVA every 5 min with 10 ASE') — questions open AI Chat"
             className="flex-1 border border-black/15 bg-[#F7F5F0] px-3 py-2 text-xs focus:outline-none dark:border-white/15 dark:bg-[#111210]"
           />
           <button
@@ -615,6 +628,13 @@ export function ComposePage() {
           >
             {aiDrafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
             <span>{aiDrafting ? 'Drafting…' : isAiConfigured() ? 'Draft with AI' : 'Connect AI Key'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openAiCopilotDrawer(aiGoal.trim() || undefined)}
+            className="inline-flex items-center justify-center border border-black/15 px-3 py-2 text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:text-[#F2EFE9] whitespace-nowrap"
+          >
+            Ask AI Chat
           </button>
         </div>
         {aiDraftNote && <p className="text-xs text-[#18794E] dark:text-emerald-400">{aiDraftNote}</p>}

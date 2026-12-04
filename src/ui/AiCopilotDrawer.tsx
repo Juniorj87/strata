@@ -8,12 +8,12 @@ import {
   AiConfig,
   AiProviderId,
   askAiCopilot,
-  buildPortfolioDiagnosticContext,
+  buildAsentumLiveContext,
+  extractAddressesFromText,
   getAiConfig,
   isAiConfigured,
   setAiConfig,
 } from '../lib/aiCopilot';
-import { inspectOnChainStrategy, OnChainStrategySnapshot } from '../lib/strategies';
 import { fetchLivePools, MarketPool } from '../lib/venues';
 
 export function openAiCopilotDrawer(prefillPrompt?: string): void {
@@ -101,32 +101,35 @@ export function AiCopilotDrawer({
 
     try {
       let contextBlock: string | undefined;
-      if (includeLiveBots || /bot|trade|pnl|escrow|why|почему|бот|сдел|торг/i.test(trimmed)) {
-        const [poolsRes, snapsRes] = await Promise.allSettled([
-          fetchLivePools(),
-          Promise.allSettled(
-            strategies
-              .slice(0, 12)
-              .map((s) => inspectOnChainStrategy(s.address, { includeEvents: false, includeSource: false })),
-          ),
-        ]);
-        const pools: MarketPool[] = poolsRes.status === 'fulfilled' ? poolsRes.value : [];
-        const snaps: OnChainStrategySnapshot[] =
-          snapsRes.status === 'fulfilled'
-            ? snapsRes.value
-                .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
-                .map((r) => r.value)
-            : [];
-        contextBlock = buildPortfolioDiagnosticContext(snaps, pools);
-        if (address) {
-          contextBlock = `Wallet: ${address}\n${contextBlock}`;
-        }
+      const hasAddressInMsg = extractAddressesFromText(trimmed).length > 0;
+      const looksLikeChainOrBotQuery =
+        includeLiveBots ||
+        hasAddressInMsg ||
+        Boolean(address) ||
+        /bot|trade|pnl|escrow|wallet|pool|chain|block|tx|why|почему|бот|сдел|торг|кошел|баланс|пул|проверь|статус/i.test(
+          trimmed,
+        );
+
+      if (looksLikeChainOrBotQuery) {
+        const pools: MarketPool[] = await fetchLivePools().catch(() => []);
+        contextBlock = await buildAsentumLiveContext({
+          promptText: trimmed,
+          connectedAddress: address,
+          trackedStrategyAddresses: strategies.map((s) => s.address),
+          pools,
+        });
       }
 
       const reply = await askAiCopilot(nextHistory, contextBlock);
       setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI request failed.');
+      const msg = err instanceof Error ? err.message : 'AI request failed.';
+      const isOverloaded = /high demand|rate limit|429|503|overloaded|quota/i.test(msg);
+      setError(
+        isOverloaded
+          ? `${msg} Tip: retry in a few seconds or switch to Groq / OpenRouter in Settings.`
+          : msg,
+      );
     } finally {
       setLoading(false);
     }
