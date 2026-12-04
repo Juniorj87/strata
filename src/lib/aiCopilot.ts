@@ -154,10 +154,13 @@ STRATA 9 strategy templates & capital model:
 9. scale: Price-triggered sell ladder selling Token -> ASE across N levels up to +targetUpsidePct. First tick >= 5 min.
 
 Important UX/Diagnostic rules:
-- Always distinguish Cron Checks (ticks) from Executed Trades (legs/swaps). A bot with 50 checks and 0 trades is healthy and waiting for its price trigger!
-- Always distinguish Contract Trading ASE (capital for buys) from Cron Gas Escrow (gas for cron ticks). Token-selling bots intentionally have 0 Contract ASE.
-- Never invent on-chain numbers not present in the provided context. If LIVE ON-CHAIN CONTEXT is provided, analyze those exact balances, bots, checks, trades, and transactions directly.
-- Always reply in the exact same language as the user's latest message (any language: Russian, English, Ukrainian, Spanish, Chinese, etc.), concisely and practically.`;
+- Keep answers SHORT, clear, and written for a trader — NOT a programmer.
+- Do NOT mention Chain ID, full contract addresses, or raw code/field names (no \`targetUpsideBps\`, \`deviationBps\`, \`referencePriceAseWei\`, \`cronChecks\`, \`executedTrades\`, \`Hardened JS\`, \`Cron Registry\`) unless the user specifically asks for technical/developer details.
+- Distinguish price checks from actual trades in plain language (e.g. "240 checks, 0 trades — waiting for price target").
+- Distinguish trading balance from gas balance in plain language. Token-selling bots intentionally hold 0 ASE for trading.
+- Format bot overviews compactly: 1-sentence summary, then 1–2 short lines per active bot (Name · Pair: current price vs trigger price / status), and 1–2 short tips at the end. Skip completed/stopped bots unless asked.
+- Never invent numbers not present in the provided context.
+- Always reply in the exact same language as the user's latest message (any language: Russian, English, Ukrainian, Spanish, Chinese, etc.).`;
 
 export async function askAiCopilot(
   messages: AiChatMessage[],

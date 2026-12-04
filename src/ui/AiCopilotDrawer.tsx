@@ -238,21 +238,21 @@ export function AiCopilotDrawer({
               <div className="flex flex-col gap-1.5">
                 <button
                   type="button"
-                  onClick={() => sendPrompt('Проверь все мои активные боты: почему какие-то не торгуют и что нужно поменять?', true)}
+                  onClick={() => sendPrompt('Check all my active bots: why are some not trading yet, and should I change anything?', true)}
                   className="border border-black/15 bg-white px-3 py-2 text-left text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
                 >
-                  Diagnose my bots (почему не торгуют?)
+                  Diagnose my bots — why no trades yet?
                 </button>
                 <button
                   type="button"
-                  onClick={() => sendPrompt('Объясни разницу между Contract ASE, Token Balance и Gas Escrow в Strata.', false)}
+                  onClick={() => sendPrompt('Explain the difference between Contract ASE, Token Balance, and Gas Escrow in plain English.', false)}
                   className="border border-black/15 bg-white px-3 py-2 text-left text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
                 >
                   Explain Contract ASE vs Gas Escrow
                 </button>
                 <button
                   type="button"
-                  onClick={() => sendPrompt('Как подключить внешнего AI-агента к Asentum через @asentum/mcp?', false)}
+                  onClick={() => sendPrompt('How do I connect an external AI agent (Claude / Cursor) to Asentum via @asentum/mcp?', false)}
                   className="border border-black/15 bg-white px-3 py-2 text-left text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
                 >
                   How to connect @asentum/mcp to Claude / Cursor
