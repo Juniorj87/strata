@@ -273,7 +273,7 @@ export function LandingPage() {
                 Select a bot &amp; define rules
               </h3>
               <p className="text-sm leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
-                Choose accumulation, range grid, TWAP slicing, or exit protection. Adjust spacing, targets, and intervals in plain numbers.
+                Choose accumulation, range grid, TWAP slicing, or exit protection—or describe your goal to the built-in AI assistant and let it draft the parameters for you.
               </p>
             </div>
             <div className="border border-black/15 bg-white p-6 space-y-3 dark:border-white/10 dark:bg-[#141412]">

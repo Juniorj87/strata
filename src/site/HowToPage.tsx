@@ -177,6 +177,28 @@ export function HowToPage() {
             </p>
           </div>
         </div>
+
+        {/* Built-In AI Assistant Callout */}
+        <div className="mt-8 border border-black/15 bg-white p-6 dark:border-white/15 dark:bg-[#1C1C19]">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="space-y-1.5 max-w-2xl">
+              <span className="font-mono text-xs text-[#D9481F] dark:text-[#EA582B]">BUILT-IN AI ASSISTANT</span>
+              <h2 className="font-display text-lg font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                Draft Strategies &amp; Check Bots in Plain Language
+              </h2>
+              <p className="text-xs leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                Open <strong>AI</strong> in the app header (or use the <strong>AI Strategy Drafter</strong> in Create Bot) with your own free Google Gemini, Groq, or OpenRouter key. Describe a goal to auto-fill bot settings, or ask why an active bot hasn&apos;t traded yet—the assistant checks live on-chain prices and replies in any language.
+              </p>
+            </div>
+            <AppLink
+              to="/app/settings"
+              className="inline-flex shrink-0 items-center gap-2 border border-black/15 bg-[#F7F5F0] px-4 py-2.5 text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#141412] dark:text-[#F2EFE9]"
+            >
+              <span>Configure Free AI Key</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </AppLink>
+          </div>
+        </div>
       </section>
 
       {/* Filter Bar + Two-Column Bot Reference */}

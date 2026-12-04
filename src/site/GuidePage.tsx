@@ -123,6 +123,7 @@ const DOC_SECTIONS = [
   { id: 'custom-js', label: '06 · Custom JS & BLAKE3' },
   { id: 'troubleshooting', label: '07 · Errors & Recovery' },
   { id: 'registry', label: '08 · Verified Addresses' },
+  { id: 'ai-copilot', label: '09 · AI Copilot & MCP' },
 ];
 
 const TROUBLESHOOTING_ROWS = [
@@ -648,6 +649,87 @@ const jobId = E('${CRON_REGISTRY}', { value: cronEscrowWei }).schedule(
                   ))}
                 </tbody>
               </table>
+            </div>
+          </section>
+
+          {/* 09. AI COPILOT & ASENTUM MCP */}
+          <section id="ai-copilot" className="scroll-mt-24 border-t border-black/15 pt-10 space-y-6 dark:border-white/10">
+            <div className="space-y-2">
+              <span className="font-mono text-xs text-[#D9481F] dark:text-[#EA582B]">09 · AI ASSISTANT &amp; MCP</span>
+              <h2 className="font-display text-2xl font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                STRATA AI Copilot (BYOK) &amp; Asentum MCP
+              </h2>
+              <p className="text-sm leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                STRATA includes a built-in AI assistant that works with your own free-tier API key (Google Gemini, Groq, OpenRouter, OpenAI, or local Ollama). Your key is stored strictly in your browser&apos;s <code className="font-mono text-xs">localStorage</code> and sent directly to your chosen provider—never to STRATA servers.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="border border-black/15 bg-white p-5 space-y-2 dark:border-white/15 dark:bg-[#1C1C19]">
+                <div className="font-mono text-[11px] text-[#D9481F] dark:text-[#EA582B]">01 · DRAFT</div>
+                <h3 className="font-display text-base font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                  AI Strategy Drafter
+                </h3>
+                <p className="text-xs leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                  In the bot builder, describe your goal in plain words (e.g. &ldquo;Buy NOVA every 5 min with 10 ASE&rdquo;). The assistant selects the matching template, pool, parameters, and gas escrow automatically.
+                </p>
+              </div>
+              <div className="border border-black/15 bg-white p-5 space-y-2 dark:border-white/15 dark:bg-[#1C1C19]">
+                <div className="font-mono text-[11px] text-[#D9481F] dark:text-[#EA582B]">02 · DIAGNOSE</div>
+                <h3 className="font-display text-base font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                  1-Click Bot Checkup
+                </h3>
+                <p className="text-xs leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                  Click <strong>Diagnose with AI</strong> on any bot detail page (or open <strong>AI</strong> in the header) to inspect live cron checks, why a bot hasn&apos;t traded yet, trigger prices, and remaining Gas Escrow.
+                </p>
+              </div>
+              <div className="border border-black/15 bg-white p-5 space-y-2 dark:border-white/15 dark:bg-[#1C1C19]">
+                <div className="font-mono text-[11px] text-[#D9481F] dark:text-[#EA582B]">03 · LIVE CHAIN</div>
+                <h3 className="font-display text-base font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                  Multilingual &amp; Live RPC
+                </h3>
+                <p className="text-xs leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                  Replies in any language you type in, and automatically queries Asentum RPC &amp; Explorer for your connected wallet or any <code className="font-mono text-xs">ase1...</code> address mentioned in chat.
+                </p>
+              </div>
+            </div>
+
+            <div className="border border-black/15 bg-white p-5 space-y-3 dark:border-white/15 dark:bg-[#1C1C19]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-base font-semibold text-[#111214] dark:text-[#F2EFE9]">
+                  External Coding Agents via @asentum/mcp
+                </h3>
+                <div className="flex items-center gap-4 text-xs">
+                  <a
+                    href="https://www.asentum.com/docs/guides/ai-agents-mcp"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[#D9481F] hover:underline"
+                  >
+                    <span>MCP Guide</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <a
+                    href="https://www.asentum.com/docs/guides/mcp-other-clients"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[#D9481F] hover:underline"
+                  >
+                    <span>Client Setup</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+              <p className="text-xs leading-relaxed text-[#57585C] dark:text-[#A8A49B]">
+                Developers using Claude Code, Cursor, VS Code Copilot, Windsurf, Codex CLI, Gemini CLI, Cline, or Zed can also plug in the official Asentum MCP server for local VM contract validation and chain reads:
+              </p>
+              <pre className="overflow-x-auto border border-black/10 bg-[#F7F5F0] p-3 font-mono text-xs dark:border-white/10 dark:bg-[#111210]">
+{`# Claude Code:
+claude mcp add asentum -- npx -y @asentum/mcp
+
+# Cursor / Claude Desktop / Gemini CLI / Cline:
+{ "mcpServers": { "asentum": { "command": "npx", "args": ["-y", "@asentum/mcp"] } } }`}
+              </pre>
             </div>
           </section>
 
