@@ -484,6 +484,16 @@ export async function buildAsentumLiveContext(options: {
       };
     }),
     livePoolsCount: options.pools.length,
+    topPools: [...options.pools]
+      .sort((a, b) => Number(BigInt(b.reserveNativeWei || '0') - BigInt(a.reserveNativeWei || '0')))
+      .slice(0, 15)
+      .map((p) => ({
+        symbol: p.symbol,
+        venue: p.venue,
+        poolId: p.id,
+        priceAse: p.priceAsePerToken,
+        reserveAse: Number((Number(p.reserveNativeWei || '0') / 1e18).toFixed(2)),
+      })),
   };
 
   if (inspectedContractSource) {
