@@ -14,6 +14,7 @@ import {
 import {
   formatIntervalHuman,
   getStrategyDefinition,
+  getStrategyRuns,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
 } from '../lib/strategies';
@@ -34,8 +35,9 @@ interface TokenHoldingRow {
 
 function formatCountdown(nextRunAtRaw?: string): string {
   if (!nextRunAtRaw) return '—';
-  const nextSec = Number(nextRunAtRaw);
-  if (!Number.isFinite(nextSec) || nextSec <= 0) return '—';
+  const raw = Number(nextRunAtRaw);
+  if (!Number.isFinite(raw) || raw <= 0) return '—';
+  const nextSec = raw > 1e12 ? Math.floor(raw / 1000) : raw;
   const nowSec = Math.floor(Date.now() / 1000);
   const diff = nextSec - nowSec;
   if (diff <= 0) return 'Due now';
@@ -215,7 +217,7 @@ export function AnalyticsPage() {
 
   const totalTokenPortfolioAse = tokenHoldings.reduce((sum, h) => sum + h.estValueAse, 0);
   const totalExecutions = snapshots.reduce(
-    (sum, s) => sum + Number(s.cronJob?.runs || s.rawStatus.legs || s.rawStatus.ticks || '0'),
+    (sum, s) => sum + getStrategyRuns(s.rawStatus, s.cronJob),
     0,
   );
   const activeCount = snapshots.filter(
@@ -230,7 +232,7 @@ export function AnalyticsPage() {
       const cur = map.get(def.id) || { label: def.shortLabel, count: 0, aseWei: 0n, runs: 0 };
       cur.count += 1;
       cur.aseWei += BigInt(s.contractAseBalanceWei || '0') + BigInt(s.cronJob?.escrow || '0');
-      cur.runs += Number(s.cronJob?.runs || s.rawStatus.legs || s.rawStatus.ticks || '0');
+      cur.runs += getStrategyRuns(s.rawStatus, s.cronJob);
       map.set(def.id, cur);
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
@@ -589,9 +591,7 @@ export function AnalyticsPage() {
               <tbody className="divide-y divide-black/10 dark:divide-white/10">
                 {snapshots.map((snap) => {
                   const def = getStrategyDefinition(snap.template);
-                  const runs = Number(
-                    snap.cronJob?.runs || snap.rawStatus.legs || snap.rawStatus.ticks || '0',
-                  );
+                  const runs = getStrategyRuns(snap.rawStatus, snap.cronJob);
                   const maxRuns = snap.cronJob?.maxRuns;
                   const intervalSec = Number(snap.cronJob?.intervalSec || '0');
                   return (

@@ -84,6 +84,7 @@ function stopCron(reason) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const spent = BigInt(storage.get('spentAseWei'));
     const budget = BigInt(storage.get('totalBudgetAseWei'));
@@ -163,6 +164,7 @@ function stopCron(reason) {
       token: storage.get('token'),
       stopped: storage.get('stopped'),
       jobId: storage.get('jobId'),
+      ticks: storage.get('ticks') || '0',
       legs: storage.get('legs'),
       spentAseWei: storage.get('spentAseWei'),
       totalBudgetAseWei: storage.get('totalBudgetAseWei'),
@@ -468,7 +470,7 @@ function cancelFromTick(reason) {
     storage.set('slices', count.toString());
     storage.set('legsDone', '0');
     storage.set('remainingTokenWei', total.toString());
-    storage.set('approved', 'false');
+    storage.set('ticks', '0');
     storage.set('earned', '0');
     storage.set('stopped', 'false');
     emit('StrataDeploy', { owner: msg.sender, template: 'twap', poolId: String(poolId), intervalSec: '300', gasEscrowWei: msg.value.toString(), timestamp: chain.blockTimestamp.toString() });
@@ -480,6 +482,7 @@ function cancelFromTick(reason) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const token = storage.get('token');
     const balance = BigInt(E(token).balanceOf(msg.contractAddress));
@@ -488,11 +491,7 @@ function cancelFromTick(reason) {
     const legsDone = BigInt(storage.get('legsDone') || '0');
     const leg = legsDone + 1n === count ? total - ((total / count) * (count - 1n)) : total / count;
     if (balance < leg) { cancelFromTick('token-allocation-below-next-slice'); return 'stopped'; }
-    if (storage.get('approved') !== 'true') {
-      E(token).approve(ammAddress, balance.toString());
-      storage.set('approved', 'true');
-      emit('Approved', { spender: ammAddress, amount: balance.toString() });
-    }
+    E(token).approve(ammAddress, leg.toString());
     const poolId = storage.get('poolId');
     const expected = BigInt(E(ammAddress).quote(poolId, token, leg.toString()));
     const minOut = (expected * (10000n - SLIPPAGE_BPS)) / 10000n;
@@ -563,6 +562,7 @@ function cancelFromTick(reason) {
       token: storage.get('token'),
       stopped: storage.get('stopped'),
       jobId: storage.get('jobId'),
+      ticks: storage.get('ticks') || '0',
       legsDone: storage.get('legsDone') || '0',
       slices: storage.get('slices'),
       remainingTokenWei: storage.get('remainingTokenWei') || storage.get('notionalWei'),
@@ -854,10 +854,7 @@ function tokenCumulative(poolId, token, snapshot) {
       const size = BigInt(storage.get('sizeWei'));
       const bal = BigInt(E(token).balanceOf(msg.contractAddress));
       if (bal < size) return 'insufficient-tokens';
-      if (storage.get('approved') !== 'true') {
-        E(token).approve(ammAddress, bal.toString());
-        storage.set('approved', 'true');
-      }
+      E(token).approve(ammAddress, size.toString());
       const expected = BigInt(E(ammAddress).quote(poolId, token, size.toString()));
       const minOut = (expected * (10000n - SLIPPAGE_BPS)) / 10000n;
       const out = BigInt(E(ammAddress).swapExactIn(poolId, token, size.toString(), minOut.toString()));
@@ -1013,6 +1010,7 @@ function readAsePrice(poolId, token, decimals, ammAddress) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const poolId = storage.get('poolId');
     const token = storage.get('token');
@@ -1020,7 +1018,6 @@ function readAsePrice(poolId, token, decimals, ammAddress) {
     const spot = readAsePrice(poolId, token, decimals, ammAddress);
     const ref = BigInt(storage.get('referencePriceAseWei'));
     const dev = BigInt(storage.get('deviationBps'));
-    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const buyThreshold = (ref * (10000n - dev)) / 10000n;
     // Update rolling reference gently (90% old, 10% spot)
     const nextRef = (ref * 9n + spot) / 10n;
@@ -1174,6 +1171,7 @@ function stopCron(reason) {
     storage.set('intervalSec', interval.toString());
     storage.set('soldWei', '0');
     storage.set('earnedAseWei', '0');
+    storage.set('ticks', '0');
     storage.set('stopped', 'false');
     const intervalMs = interval * 1000n;
     const firstRunMs = intervalMs > 300000n ? intervalMs : 300000n;
@@ -1185,6 +1183,7 @@ function stopCron(reason) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const poolId = storage.get('poolId');
     const token = storage.get('token');
@@ -1252,6 +1251,7 @@ function stopCron(reason) {
       stopped: storage.get('stopped'),
       jobId: storage.get('jobId'),
       targetPriceAseWei: storage.get('targetPriceAseWei'),
+      ticks: storage.get('ticks') || '0',
       soldWei: storage.get('soldWei') || '0',
       earnedAseWei: storage.get('earnedAseWei') || '0',
       ammAddress: storage.get('ammAddress')
@@ -1342,6 +1342,7 @@ function stopCron(reason) {
     storage.set('dailyPnlAseWei', '0');
     storage.set('pendingExitReason', '');
     storage.set('intervalSec', interval.toString());
+    storage.set('ticks', '0');
     storage.set('stopped', 'false');
     const ms = interval * 1000n;
     const firstRunMs = ms > 300000n ? ms : 300000n;
@@ -1353,6 +1354,7 @@ function stopCron(reason) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const poolId = storage.get('poolId');
     const token = storage.get('token');
@@ -1438,6 +1440,7 @@ function stopCron(reason) {
       token: storage.get('token'),
       stopped: storage.get('stopped'),
       jobId: storage.get('jobId'),
+      ticks: storage.get('ticks') || '0',
       soldTokenWei: storage.get('soldTokenWei') || '0',
       earnedAseWei: storage.get('earnedAseWei') || '0',
       stopLossBps: storage.get('stopLossBps'),
@@ -1526,6 +1529,7 @@ function stopCron(reason) {
     storage.set('completedLevels', '0');
     storage.set('soldWei', '0');
     storage.set('earnedAseWei', '0');
+    storage.set('ticks', '0');
     storage.set('stopped', 'false');
     const ms = interval * 1000n;
     const firstRunMs = ms > 300000n ? ms : 300000n;
@@ -1537,6 +1541,7 @@ function stopCron(reason) {
   tick() {
     assert(msg.sender === CRON, 'only cron registry');
     assert(storage.get('stopped') !== 'true', 'strategy stopped');
+    storage.set('ticks', (BigInt(storage.get('ticks') || '0') + 1n).toString());
     const ammAddress = storage.get('ammAddress') || AURAS_AMM;
     const poolId = storage.get('poolId');
     const token = storage.get('token');
@@ -1611,6 +1616,7 @@ function stopCron(reason) {
       jobId: storage.get('jobId'),
       completedLevels: storage.get('completedLevels') || '0',
       levels: storage.get('levels'),
+      ticks: storage.get('ticks') || '0',
       soldWei: storage.get('soldWei') || '0',
       earnedAseWei: storage.get('earnedAseWei') || '0',
       startPriceAseWei: storage.get('startPriceAseWei'),

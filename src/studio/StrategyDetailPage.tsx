@@ -27,6 +27,7 @@ import {
   computeStrategyPnl,
   formatIntervalHuman,
   getStrategyDefinition,
+  getStrategyRuns,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
   StrategyPnlSummary,
@@ -204,7 +205,7 @@ export function StrategyDetailPage() {
   }
 
   const def = getStrategyDefinition(snap.template);
-  const runs = Number(snap.cronJob?.runs || snap.rawStatus.legs || snap.rawStatus.ticks || '0');
+  const runs = getStrategyRuns(snap.rawStatus, snap.cronJob);
   const contractAse = BigInt(snap.contractAseBalanceWei || '0');
   const contractTokens = BigInt(snap.contractTokenBalanceWei || '0');
 
@@ -316,7 +317,9 @@ export function StrategyDetailPage() {
           <div className="text-xs text-[#57585C] dark:text-neutral-400">Executions / Schedule</div>
           <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{runs}</div>
           <div className="mt-0.5 text-xs text-[#57585C] dark:text-neutral-400">
-            {snap.cronJob ? formatIntervalHuman(Number(snap.cronJob.intervalSec || '0')) : 'Not scheduled'}
+            {snap.cronJob
+              ? formatIntervalHuman(Number(snap.rawConfig.intervalSec || snap.cronJob.intervalSec || '0'))
+              : 'Not scheduled'}
           </div>
         </div>
       </div>

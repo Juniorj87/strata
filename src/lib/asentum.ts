@@ -361,6 +361,11 @@ export async function fetchCronJob(jobId: string, rpcUrl?: string): Promise<Cron
       null,
     );
     if (!raw || typeof raw !== 'object') return null;
+    const rawInterval = Number(raw.intervalSec ?? '0');
+    const intervalSec =
+      Number.isFinite(rawInterval) && rawInterval >= 1000
+        ? String(Math.round(rawInterval / 1000))
+        : String(raw.intervalSec ?? '0');
     return {
       id: String(raw.id ?? jobId),
       owner: String(raw.owner ?? ''),
@@ -368,7 +373,7 @@ export async function fetchCronJob(jobId: string, rpcUrl?: string): Promise<Cron
       method: String(raw.method ?? ''),
       args: Array.isArray(raw.args) ? raw.args : [],
       nextRunAt: String(raw.nextRunAt ?? '0'),
-      intervalSec: String(raw.intervalSec ?? '0'),
+      intervalSec,
       maxRuns: String(raw.maxRuns ?? '0'),
       runs: String(raw.runs ?? '0'),
       gasLimit: String(raw.gasLimit ?? '0'),

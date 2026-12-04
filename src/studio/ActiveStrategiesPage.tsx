@@ -5,6 +5,7 @@ import { useWallet } from '../context/WalletContext';
 import {
   computeStrategyPnl,
   getStrategyDefinition,
+  getStrategyRuns,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
   OnChainStrategyState,
@@ -373,7 +374,7 @@ export function ActiveStrategiesPage() {
           {filtered.map((snap) => {
             const def = getStrategyDefinition(snap.template);
             const tracked = strategies.find((s) => s.address === snap.address);
-            const runs = Number(snap.cronJob?.runs || snap.rawStatus.legs || snap.rawStatus.ticks || '0');
+            const runs = getStrategyRuns(snap.rawStatus, snap.cronJob);
             const nextRunMs = Number(snap.cronJob?.nextRunAt || '0');
             const pool = pools.find(
               (p) =>

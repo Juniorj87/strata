@@ -849,7 +849,11 @@ export function buildStrategyDeploymentPlan(
       }
       const sizeWei = parseUnits(String(sizeToken), decimals);
       const budgetWei = parseUnits(String(budgetToken), decimals);
-      const spotWeiPerToken = parseUnits(pool.priceAsePerToken > 0 ? pool.priceAsePerToken.toFixed(12) : '0.001', 18);
+      const rawSpotWei = parseUnits(
+        pool.priceAsePerToken > 0 ? pool.priceAsePerToken.toFixed(18) : '0.001',
+        18,
+      );
+      const spotWeiPerToken = rawSpotWei > 0n ? rawSpotWei : parseUnits('0.001', 18);
       const stopBps = Math.round(Number(paramValues.stopLossPct || '10') * 100);
       const tpBps = Math.round(Number(paramValues.takeProfitPct || '25') * 100);
       const ddBps = Math.round(Number(paramValues.maxDrawdownPct || '12') * 100);
@@ -990,6 +994,26 @@ export interface InspectStrategyOptions {
   includeSource?: boolean;
 }
 
+export function getStrategyRuns(
+  rawStatus: Record<string, string> | undefined,
+  cronJob: CronJobRecord | null | undefined,
+): number {
+  const rs = rawStatus || {};
+  const candidates = [
+    cronJob?.runs,
+    rs.ticks,
+    rs.legs,
+    rs.legsDone,
+    rs.completedLevels,
+  ];
+  let best = 0;
+  for (const raw of candidates) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > best) best = n;
+  }
+  return best;
+}
+
 export async function inspectOnChainStrategy(
   contractAddr: string,
   options: InspectStrategyOptions = {},
@@ -1061,7 +1085,7 @@ export async function inspectOnChainStrategy(
     codeHash.toLowerCase() === computedBlake3.toLowerCase();
 
   let status: OnChainStrategyState = 'active';
-  const runs = Number(cronJob?.runs || rawStatus.legs || rawStatus.ticks || '0');
+  const runs = getStrategyRuns(rawStatus, cronJob);
   if (stopped) {
     status = runs > 0 ? 'completed' : 'stopped';
   } else if (cronJob) {
