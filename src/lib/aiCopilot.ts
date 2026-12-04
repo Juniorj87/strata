@@ -178,10 +178,13 @@ export async function askAiCopilot(
 
   if (cfg.provider === 'gemini') {
     const base = (cfg.baseUrl || AI_PROVIDER_PRESETS.gemini.defaultBaseUrl).replace(/\/+$/, '');
-    const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey.trim())}`;
+    const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cfg.apiKey.trim(),
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemText }] },
         contents: messages.map((m) => ({

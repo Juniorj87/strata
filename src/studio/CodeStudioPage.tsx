@@ -100,6 +100,95 @@ const CRON = '${CRON_REGISTRY}';
   },
 })`;
 
+// CSP-safe static syntax & Hardened JS validator (no eval / new Function)
+function validateContractSyntax(source: string): { ok: true } | { ok: false; error: string } {
+  const trimmed = source.trim();
+  if (!trimmed) return { ok: false, error: 'Contract source is empty.' };
+
+  let paren = 0;
+  let brace = 0;
+  let bracket = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let escaped = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    const next = trimmed[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inSingle || inDouble || inTemplate) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (inSingle && ch === "'") inSingle = false;
+      else if (inDouble && ch === '"') inDouble = false;
+      else if (inTemplate && ch === '`') inTemplate = false;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+    } else if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === '`') {
+      inTemplate = true;
+    } else if (ch === '(') {
+      paren++;
+    } else if (ch === ')') {
+      paren--;
+      if (paren < 0) return { ok: false, error: 'Unexpected closing parenthesis ")".' };
+    } else if (ch === '{') {
+      brace++;
+    } else if (ch === '}') {
+      brace--;
+      if (brace < 0) return { ok: false, error: 'Unexpected closing brace "}".' };
+    } else if (ch === '[') {
+      bracket++;
+    } else if (ch === ']') {
+      bracket--;
+      if (bracket < 0) return { ok: false, error: 'Unexpected closing bracket "]".' };
+    }
+  }
+
+  if (inSingle || inDouble || inTemplate) return { ok: false, error: 'Unterminated string literal.' };
+  if (inBlockComment) return { ok: false, error: 'Unterminated block comment.' };
+  if (paren !== 0 || brace !== 0 || bracket !== 0) {
+    return { ok: false, error: 'Unbalanced parentheses, braces, or brackets.' };
+  }
+  if (!/\(\s*\{[\s\S]*\}\s*\)\s*;?\s*$/.test(trimmed)) {
+    return { ok: false, error: 'Asentum contracts must end with a parenthesized object literal: ({ ... }).' };
+  }
+  if (/\b(async\s+\w+|await\b|pragma\s+solidity|export\s+default|import\s+.*from)\b/.test(trimmed)) {
+    return { ok: false, error: 'Hardened JS contracts cannot use async/await, import/export, or Solidity syntax.' };
+  }
+  return { ok: true };
+}
+
 export function CodeStudioPage() {
   const { mode, address, addTrackedStrategy, recordActivity, updateActivityStatus, setWalletModalOpen } =
     useWallet();
@@ -144,18 +233,18 @@ export function CodeStudioPage() {
     }
   };
 
-  // Strictly parse-only syntax validation — never executes user JS
+  // Strictly parse-only syntax validation — CSP-safe, never executes user JS
   const runSyntaxCheck = () => {
-    try {
-      new Function(`return (${sourceCode})`);
+    const check = validateContractSyntax(sourceCode);
+    if (check.ok) {
       setSyntaxResult({
         ok: true,
-        message: 'Valid JavaScript contract syntax. Ready for BLAKE3 digest and deployment.',
+        message: 'Valid Hardened JS contract structure. Ready for BLAKE3 digest and deployment.',
       });
-    } catch (err) {
+    } else {
       setSyntaxResult({
         ok: false,
-        message: err instanceof Error ? err.message : 'Syntax error in contract source.',
+        message: check.error,
       });
     }
   };
@@ -170,12 +259,9 @@ export function CodeStudioPage() {
       setDeployError('Deploying contracts requires the Asentum Wallet browser extension.');
       return;
     }
-    try {
-      new Function(`return (${sourceCode})`);
-    } catch (err) {
-      setDeployError(
-        `Fix syntax errors before deploying: ${err instanceof Error ? err.message : 'invalid syntax'}`,
-      );
+    const check = validateContractSyntax(sourceCode);
+    if (!check.ok) {
+      setDeployError(`Fix syntax errors before deploying: ${check.error}`);
       return;
     }
 
