@@ -154,6 +154,7 @@ export function ScreenerPage() {
 
   const [candles, setCandles] = useState<CandleBar[]>([]);
   const [candleSource, setCandleSource] = useState<CandleSource>('indexed');
+  const [candleSourceVenue, setCandleSourceVenue] = useState<'auras' | 'asedex' | null>(null);
   const [trades, setTrades] = useState<PoolTrade[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
@@ -251,12 +252,13 @@ export function ScreenerPage() {
       setDraftPoint(null);
     }
     try {
-      const [{ candles: c, source }, t] = await Promise.all([
+      const [{ candles: c, source, sourceVenue }, t] = await Promise.all([
         fetchPoolCandlesWithFallback(pool, poolList),
         fetchPoolTrades(pool.ammAddress, pool.id, 30),
       ]);
       setCandles(c);
       setCandleSource(source);
+      setCandleSourceVenue(sourceVenue ?? null);
       setTrades(t);
       setLastUpdated(Date.now());
       if (!options.silent) setViewMode('candles');
@@ -1493,7 +1495,7 @@ export function ScreenerPage() {
                     {candleSource !== 'indexed' && (
                       <span className="mr-2 text-[11px] text-[#57585C] dark:text-neutral-400">
                         {candleSource === 'cross-venue'
-                          ? 'Cross-venue price feed'
+                          ? `Cross-venue price feed · ${candleSourceVenue === 'asedex' ? 'AseDex' : 'Auras'} data`
                           : candleSource === 'trades'
                             ? 'Built from recent swaps'
                             : 'Live on-chain spot baseline'}
