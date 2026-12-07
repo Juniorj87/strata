@@ -41,6 +41,7 @@ import {
   waitForConfirmation,
 } from '../lib/asentum';
 import { TrajectoryGraphic } from '../ui/TrajectoryGraphic';
+import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
 
 const DEPLOYABLE_STRATEGIES = STRATEGIES.filter((s) => s.id !== 'custom');
 
@@ -55,12 +56,15 @@ function PoolPicker({
   open,
   pools,
   selectedKey,
+  heldAddresses,
   onSelect,
   onClose,
 }: {
   open: boolean;
   pools: MarketPool[];
   selectedKey: string;
+  /** Tokens the connected wallet holds, listed above the rest. */
+  heldAddresses: Set<string>;
   onSelect: (key: string) => void;
   onClose: () => void;
 }) {
@@ -86,15 +90,19 @@ function PoolPicker({
   if (!open) return null;
 
   const term = query.trim().toLowerCase();
-  const visible = pools.filter((pool) => {
-    if (!term) return true;
-    return (
-      pool.symbol.toLowerCase().includes(term) ||
-      pool.name.toLowerCase().includes(term) ||
-      pool.tokenAddress.toLowerCase().includes(term) ||
-      pool.id.toLowerCase().includes(term)
-    );
-  });
+  const visible = sortHeldFirst(
+    pools.filter((pool) => {
+      if (!term) return true;
+      return (
+        pool.symbol.toLowerCase().includes(term) ||
+        pool.name.toLowerCase().includes(term) ||
+        pool.tokenAddress.toLowerCase().includes(term) ||
+        pool.id.toLowerCase().includes(term)
+      );
+    }),
+    (pool) => pool.tokenAddress,
+    heldAddresses,
+  );
 
   return (
     <div
@@ -286,6 +294,12 @@ export function ComposePage() {
   const selectedPool: MarketPool | null = useMemo(() => {
     return pools.find((p) => `${p.venue}:${p.id}` === selectedPoolKey) || filteredPools[0] || null;
   }, [pools, selectedPoolKey, filteredPools]);
+
+  const heldTokenAddresses = useMemo(
+    () => pools.map((pool) => pool.tokenAddress),
+    [pools],
+  );
+  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
 
   const planResult = useMemo(() => {
     if (!selectedPool) return { plan: null, error: '' };
@@ -1018,6 +1032,7 @@ export function ComposePage() {
         open={poolPickerOpen}
         pools={filteredPools}
         selectedKey={selectedPool ? `${selectedPool.venue}:${selectedPool.id}` : ''}
+        heldAddresses={heldAddresses}
         onSelect={setSelectedPoolKey}
         onClose={() => setPoolPickerOpen(false)}
       />
