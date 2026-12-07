@@ -20,6 +20,7 @@ import {
   shortAddress,
   waitForConfirmation,
 } from '../lib/asentum';
+import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
 import {
   cancelLimitOrder,
   createLimitOrder,
@@ -71,6 +72,21 @@ export function LimitOrdersPage() {
   const selectedPool = useMemo(
     () => pools.find((p) => `${p.venue}:${p.id}` === poolKey) || null,
     [pools, poolKey],
+  );
+
+  const heldAddresses = useHeldTokenAddresses(
+    useMemo(() => pools.map((pool) => pool.tokenAddress), [pools]),
+    address,
+  );
+  // Auras pools whose token sits in the wallet are listed first.
+  const aurasPools = useMemo(
+    () =>
+      sortHeldFirst(
+        pools.filter((pool) => pool.venue === 'auras'),
+        (pool) => pool.tokenAddress,
+        heldAddresses,
+      ),
+    [pools, heldAddresses],
   );
 
   useEffect(() => {
@@ -317,13 +333,11 @@ export function LimitOrdersPage() {
                   onChange={(e) => setPoolKey(e.target.value)}
                   className="mt-1.5 w-full border border-black/15 bg-white px-3.5 py-2.5 text-sm focus:border-[#D9481F] focus:outline-none dark:border-white/15 dark:bg-[#111210]"
                 >
-                  {pools
-                    .filter((p) => p.venue === 'auras')
-                    .map((p) => (
-                      <option key={`${p.venue}:${p.id}`} value={`${p.venue}:${p.id}`}>
-                        {p.symbol} / ASE — Pool #{p.id} · {formatAseAmount(p.reserveNativeWei, 0)} ASE
-                      </option>
-                    ))}
+                  {aurasPools.map((p) => (
+                    <option key={`${p.venue}:${p.id}`} value={`${p.venue}:${p.id}`}>
+                      {p.symbol} / ASE — Pool #{p.id} · {formatAseAmount(p.reserveNativeWei, 0)} ASE
+                    </option>
+                  ))}
                 </select>
               )}
               {selectedPool && (

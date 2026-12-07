@@ -39,11 +39,13 @@ import {
   executeSplitPlan,
 } from '../lib/routing';
 import { assessPoolDepth, assessPriceImpact } from '../lib/poolSafety';
+import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
 
 function TokenPicker({
   open,
   title,
   assets,
+  heldAddresses,
   excludeAddress,
   onSelect,
   onClose,
@@ -51,6 +53,8 @@ function TokenPicker({
   open: boolean;
   title: string;
   assets: RouteAsset[];
+  /** Tokens the connected wallet holds, listed above the rest. */
+  heldAddresses: Set<string>;
   excludeAddress?: string;
   onSelect: (asset: RouteAsset) => void;
   onClose: () => void;
@@ -78,14 +82,18 @@ function TokenPicker({
 
   const term = query.trim().toLowerCase();
   const excluded = (excludeAddress || '').toLowerCase();
-  const visible = assets
-    .filter((asset) => asset.address.toLowerCase() !== excluded)
-    .filter(
-      (asset) =>
-        !term ||
-        asset.symbol.toLowerCase().includes(term) ||
-        asset.address.toLowerCase().includes(term),
-    );
+  const visible = sortHeldFirst(
+    assets
+      .filter((asset) => asset.address.toLowerCase() !== excluded)
+      .filter(
+        (asset) =>
+          !term ||
+          asset.symbol.toLowerCase().includes(term) ||
+          asset.address.toLowerCase().includes(term),
+      ),
+    (asset) => asset.address,
+    heldAddresses,
+  );
 
   return (
     <div
@@ -179,6 +187,11 @@ export function SwapPage() {
   const [executed, setExecuted] = useState<ExecutionResult | null>(null);
 
   const assets = useMemo(() => listRouteAssets(pools), [pools]);
+  const heldTokenAddresses = useMemo(
+    () => assets.filter((asset) => !asset.isNative).map((asset) => asset.address),
+    [assets],
+  );
+  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
   const fromAsset = useMemo(
     () => assets.find((a) => a.address === fromAddress) || NATIVE_ASSET,
     [assets, fromAddress],
@@ -723,6 +736,7 @@ export function SwapPage() {
         open={picker === 'in'}
         title="You pay"
         assets={assets}
+        heldAddresses={heldAddresses}
         excludeAddress={toAddress}
         onSelect={selectIn}
         onClose={() => setPicker(null)}
@@ -731,6 +745,7 @@ export function SwapPage() {
         open={picker === 'out'}
         title="You receive"
         assets={assets}
+        heldAddresses={heldAddresses}
         excludeAddress={fromAddress}
         onSelect={selectOut}
         onClose={() => setPicker(null)}

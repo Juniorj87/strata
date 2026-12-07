@@ -35,6 +35,8 @@ import {
   shortAddress,
 } from '../lib/asentum';
 import { useTheme } from '../context/ThemeContext';
+import { useWallet } from '../context/WalletContext';
+import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
 
 type Timeframe = '5m' | '15m' | '1h';
 type ChartViewMode = 'candles' | 'depth';
@@ -138,6 +140,7 @@ function computeAmmDepthCurve(pool: MarketPool): DepthPoint[] {
 
 export function ScreenerPage() {
   const { theme } = useTheme();
+  const { address } = useWallet();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialPoolParam = searchParams.get('pool') || '';
 
@@ -223,6 +226,18 @@ export function ScreenerPage() {
   const selectedPool: MarketPool | null = useMemo(() => {
     return pools.find((p) => `${p.venue}:${p.id}` === selectedKey) || filteredPools[0] || null;
   }, [pools, selectedKey, filteredPools]);
+
+  const heldTokenAddresses = useMemo(
+    () => pools.map((pool) => pool.tokenAddress),
+    [pools],
+  );
+  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
+  // Wallet holdings first in the pair dropdown; the chart still keeps the
+  // currently selected pool untouched.
+  const orderedPools = useMemo(
+    () => sortHeldFirst(filteredPools, (pool) => pool.tokenAddress, heldAddresses),
+    [filteredPools, heldAddresses],
+  );
 
   const loadSelectedChart = async (pool: MarketPool, poolList: MarketPool[] = pools) => {
     setChartLoading(true);
@@ -314,7 +329,9 @@ export function ScreenerPage() {
 
   // Visible slice of the candle window after zooming / panning.
   const totalBars = bars.length;
-  const minVisible = Math.min(8, Math.max(2, totalBars));
+  // Two bars is the tightest useful window, so even low-activity pools whose
+  // chart is built from a handful of trades can be zoomed with the wheel.
+  const minVisible = Math.min(2, Math.max(1, totalBars));
   const visibleCount = Math.max(
     minVisible,
     Math.min(totalBars || 1, Math.ceil(totalBars / Math.max(1, zoom))),
@@ -904,31 +921,53 @@ export function ScreenerPage() {
 
   const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-  // Wheel zoom anchored on the candle under the cursor.
+  // Wheel zoom anchored on the candle under the cursor. The listener is bound
+  // once per mounted canvas and reads the latest view state from a ref, so a
+  // fast wheel gesture is never dropped while the chart re-renders.
+  const wheelStateRef = useRef({
+    zoom,
+    viewStart,
+    visibleCount,
+    totalBars,
+    minVisible,
+    canNavigate,
+    viewMode,
+  });
+  wheelStateRef.current = { zoom, viewStart, visibleCount, totalBars, minVisible, canNavigate, viewMode };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (event: WheelEvent) => {
-      if (viewMode !== 'candles' || !canNavigate) return;
+      const state = wheelStateRef.current;
+      if (state.viewMode !== 'candles' || !state.canNavigate) return;
       event.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const plotW = Math.max(1, rect.width - 14 - 78);
       const rel = clamp((event.clientX - rect.left - 14) / plotW, 0, 1);
-      const anchor = viewStart + rel * visibleBars.length;
+      const anchor = state.viewStart + rel * state.visibleCount;
       const factor = event.deltaY < 0 ? 1.25 : 0.8;
-      const nextZoom = clamp(zoom * factor, 1, Math.max(1, totalBars / minVisible));
-      const nextCount = Math.max(
-        minVisible,
-        Math.min(totalBars, Math.ceil(totalBars / Math.max(1, nextZoom))),
+      const nextZoom = clamp(
+        state.zoom * factor,
+        1,
+        Math.max(1, state.totalBars / state.minVisible),
       );
-      const nextEnd = clamp(Math.round(anchor + (1 - rel) * nextCount), nextCount, totalBars);
+      const nextCount = Math.max(
+        state.minVisible,
+        Math.min(state.totalBars, Math.ceil(state.totalBars / Math.max(1, nextZoom))),
+      );
+      const nextEnd = clamp(
+        Math.round(anchor + (1 - rel) * nextCount),
+        nextCount,
+        state.totalBars,
+      );
       setZoom(nextZoom);
-      setWindowEnd(nextEnd >= totalBars ? null : nextEnd);
+      setWindowEnd(nextEnd >= state.totalBars ? null : nextEnd);
       setHoverIdx(null);
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, [viewMode, canNavigate, zoom, viewStart, visibleBars.length, totalBars, minVisible]);
+  }, [selectedPool?.venue, selectedPool?.id]);
 
   const pointerToChartPoint = (clientX: number, clientY: number): ChartPoint | null => {
     const canvas = canvasRef.current;
@@ -1132,7 +1171,7 @@ export function ScreenerPage() {
                             ) : filteredPools.length === 0 ? (
                               <div className="p-4 text-xs text-[#57585C]">No pools match your filter.</div>
                             ) : (
-                              filteredPools.map((pool) => {
+                              orderedPools.map((pool) => {
                                 const key = `${pool.venue}:${pool.id}`;
                                 const isSelected = selectedPool && `${selectedPool.venue}:${selectedPool.id}` === key;
                                 return (
