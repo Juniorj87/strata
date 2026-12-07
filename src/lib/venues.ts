@@ -280,7 +280,7 @@ export async function fetchVenueStats(): Promise<VenuePlatformStats[]> {
 export async function fetchLivePools(): Promise<MarketPool[]> {
   const directory = await fetchAsePadTokenDirectory();
 
-  const aurasIds = Array.from({ length: 15 }, (_, i) => String(i + 1));
+  const aurasSeedIds = Array.from({ length: 15 }, (_, i) => String(i + 1));
   const asedexSeedIds = ['1', '1466', '1483', '1487'];
 
   const loadPoolOnChain = async (venue: VenueId, id: string): Promise<MarketPool | null> => {
@@ -414,49 +414,153 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
     }
   };
 
-  const fetchAurasIndexedVolumes = async (): Promise<
-    Map<string, { volume24hAse: number; swapCount?: number }>
-  > => {
-    const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
+  const fetchAurasIndexedPairs = async (): Promise<Record<string, unknown>[]> => {
     try {
       const res = await fetchWithTimeout(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
-      if (!res.ok) return map;
+      if (!res.ok) return [];
       const data = await res.json();
-      const pairs = Array.isArray(data?.pairs) ? data.pairs : [];
-      const aurasLower = AURAS_AMM.toLowerCase();
-      const nativeLower = NATIVE_TOKEN.toLowerCase();
-      for (const row of pairs) {
-        if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
-        const poolId = String(row?.chainPoolId || '').trim();
-        if (!poolId) continue;
-        const t0 = String(row?.token0 || '').toLowerCase();
-        const t1 = String(row?.token1 || '').toLowerCase();
-        const rawVol = Number(row?.volume24 ?? 0);
-        const rawPrice = Number(row?.price ?? 0);
-        let volume24hAse = 0;
-        if (t1 === nativeLower && Number.isFinite(rawVol) && rawVol > 0) {
-          volume24hAse = rawVol;
-        } else if (t0 === nativeLower && Number.isFinite(rawVol) && rawVol > 0 && rawPrice > 0) {
-          volume24hAse = rawVol / rawPrice;
-        }
-        const trades24 = Number(row?.trades24 ?? 0);
-        map.set(poolId, {
-          volume24hAse,
-          swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
-        } as unknown as { volume24hAse: number; swapCount?: number });
-      }
+      return Array.isArray(data?.pairs) ? (data.pairs as Record<string, unknown>[]) : [];
     } catch {
-      // ignore indexer fallback failure
+      // The Auras indexer is best effort; on-chain seeds still cover the venue.
+      return [];
+    }
+  };
+
+  const aurasPairs = await fetchAurasIndexedPairs();
+
+  /**
+   * Every Auras pool the indexer knows about. The AsePad catalogue only lists
+   * AseDex pools, so without this Auras was capped at fifteen hard-coded ids
+   * and looked like it barely existed next to AseDex.
+   *
+   * Reserves are derived from the indexed TVL and price: the indexer reports
+   * TVL for both sides of the pool, and its price is quote-token per base-token,
+   * which converts back to ASE per token whichever way the pair is oriented.
+   */
+  const buildAurasIndexedPools = (
+    pairs: Record<string, unknown>[],
+    directory: Map<string, { symbol: string; name: string; decimals: number }>,
+  ): MarketPool[] => {
+    const nativeLower = NATIVE_TOKEN.toLowerCase();
+    const aurasLower = AURAS_AMM.toLowerCase();
+    const pools: MarketPool[] = [];
+
+    for (const row of pairs) {
+      if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
+      const id = String(row?.chainPoolId || '').trim();
+      if (!id) continue;
+      const t0 = String(row?.token0 || '').toLowerCase();
+      const t1 = String(row?.token1 || '').toLowerCase();
+      const nativeIsT1 = t1 === nativeLower;
+      if (!nativeIsT1 && t0 !== nativeLower) continue;
+
+      const priceQuotePerBase = Number(row?.price ?? 0);
+      const tvlNative = Number(row?.tvlQuote ?? 0);
+      if (!(priceQuotePerBase > 0) || !(tvlNative > 0)) continue;
+      const asePerToken = nativeIsT1 ? priceQuotePerBase : 1 / priceQuotePerBase;
+      if (!(asePerToken > 0) || !Number.isFinite(asePerToken)) continue;
+
+      const reserveNative = tvlNative / 2;
+      const reserveToken = reserveNative / asePerToken;
+      if (!(reserveNative > 0) || !(reserveToken > 0)) continue;
+
+      const tokenAddress = toHexAddress(String(nativeIsT1 ? row.token0 : row.token1));
+      const dirMeta = directory.get(tokenAddress.toLowerCase());
+      const symbolRaw = String((nativeIsT1 ? row.base : row.quote) || '').trim();
+      const symbol = dirMeta?.symbol || symbolRaw || `TKN-${tokenAddress.slice(2, 6).toUpperCase()}`;
+      const name = dirMeta?.name || symbol;
+      const decimals = dirMeta?.decimals ?? 18;
+
+      const volume24 = Number(row?.volume24 ?? 0);
+      const volumeAse =
+        Number.isFinite(volume24) && volume24 > 0
+          ? nativeIsT1
+            ? volume24
+            : volume24 * asePerToken
+          : 0;
+      const trades24 = Number(row?.trades24 ?? 0);
+      const lastTrade = row?.lastTradeAt ? Date.parse(String(row.lastTradeAt)) : NaN;
+
+      pools.push({
+        id,
+        venue: 'auras',
+        ammAddress: AURAS_AMM,
+        tokenAddress,
+        symbol,
+        name,
+        decimals,
+        reserveTokenWei: BigInt(Math.round(reserveToken * 10 ** decimals)).toString(),
+        reserveNativeWei: BigInt(Math.round(reserveNative * 1e18)).toString(),
+        feeBps: String(row?.feeBps ?? 30),
+        priceAsePerToken: asePerToken,
+        price0Cumulative: '0',
+        price1Cumulative: '0',
+        lastTs: Number.isFinite(lastTrade) ? String(Math.floor(lastTrade / 1000)) : '0',
+        volume24hAse: volumeAse,
+        swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
+      });
+    }
+
+    return pools.sort((a, b) => (b.volume24hAse || 0) - (a.volume24hAse || 0));
+  };
+
+  const fetchAurasIndexedVolumes = (
+    pairs: Record<string, unknown>[],
+  ): Map<string, { volume24hAse: number; swapCount?: number }> => {
+    const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
+    const aurasLower = AURAS_AMM.toLowerCase();
+    const nativeLower = NATIVE_TOKEN.toLowerCase();
+    for (const row of pairs) {
+      if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
+      const poolId = String(row?.chainPoolId || '').trim();
+      if (!poolId) continue;
+      const t0 = String(row?.token0 || '').toLowerCase();
+      const t1 = String(row?.token1 || '').toLowerCase();
+      const rawVol = Number(row?.volume24 ?? 0);
+      const rawPrice = Number(row?.price ?? 0);
+      let volume24hAse = 0;
+      if (t1 === nativeLower && Number.isFinite(rawVol) && rawVol > 0) {
+        volume24hAse = rawVol;
+      } else if (t0 === nativeLower && Number.isFinite(rawVol) && rawVol > 0 && rawPrice > 0) {
+        volume24hAse = rawVol / rawPrice;
+      }
+      const trades24 = Number(row?.trades24 ?? 0);
+      map.set(poolId, {
+        volume24hAse,
+        swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
+      } as unknown as { volume24hAse: number; swapCount?: number });
     }
     return map;
   };
 
-  const [aurasPools, seedAsedexPools, indexedTopPools, aurasVolumes] = await Promise.all([
-    Promise.all(aurasIds.map((id) => loadPoolOnChain('auras', id))),
+  const aurasIndexedPools = buildAurasIndexedPools(aurasPairs, directory);
+
+  // On-chain reads give exact reserves, but they cost one call per pool, so they
+  // only refresh the busiest Auras pools plus the original low ids.
+  const aurasIds = Array.from(
+    new Set([...aurasSeedIds, ...aurasIndexedPools.slice(0, 12).map((p) => p.id)]),
+  );
+
+  const loadPoolsInChunks = async (
+    venue: VenueId,
+    ids: string[],
+    size = 6,
+  ): Promise<(MarketPool | null)[]> => {
+    const result: (MarketPool | null)[] = [];
+    for (let i = 0; i < ids.length; i += size) {
+      const chunk = await Promise.all(ids.slice(i, i + size).map((id) => loadPoolOnChain(venue, id)));
+      result.push(...chunk);
+    }
+    return result;
+  };
+
+  const [aurasPools, seedAsedexPools, indexedTopPools] = await Promise.all([
+    loadPoolsInChunks('auras', aurasIds),
     Promise.all(asedexSeedIds.map((id) => loadPoolOnChain('asedex', id))),
     fetchTopTradedIndexedPools(),
-    fetchAurasIndexedVolumes(),
   ]);
+
+  const aurasVolumes = fetchAurasIndexedVolumes(aurasPairs);
 
   const poolMap = new Map<string, MarketPool>();
 
@@ -465,7 +569,13 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
     poolMap.set(`${p.venue}:${p.id}`, p);
   }
 
-  // Merge on-chain pools (Auras 1..15 and AseDex seed), preserving volume24hAse/tvlUsd if indexed
+  // Seed every indexed Auras pool; on-chain reads below override the derived
+  // reserves for the ones that were refreshed.
+  for (const p of aurasIndexedPools) {
+    poolMap.set(`${p.venue}:${p.id}`, p);
+  }
+
+  // Merge on-chain pools (Auras seeds and AseDex seed), preserving volume24hAse/tvlUsd if indexed
   for (const p of [...aurasPools, ...seedAsedexPools]) {
     if (!p) continue;
     const key = `${p.venue}:${p.id}`;
@@ -649,7 +759,7 @@ function buildCandlesFromTrades(trades: PoolTrade[], decimals: number): CandleBa
 export async function fetchPoolCandlesWithFallback(
   pool: MarketPool,
   allPools: MarketPool[] = [],
-): Promise<{ candles: CandleBar[]; source: CandleSource }> {
+): Promise<{ candles: CandleBar[]; source: CandleSource; sourceVenue?: VenueId }> {
   const direct = await fetchPoolCandles(pool.ammAddress, pool.id);
   if (direct.length >= 2) {
     return { candles: direct, source: 'indexed' };
@@ -664,7 +774,7 @@ export async function fetchPoolCandlesWithFallback(
   if (altPool) {
     const cross = await fetchPoolCandles(altPool.ammAddress, altPool.id);
     if (cross.length >= 2) {
-      return { candles: cross, source: 'cross-venue' };
+      return { candles: cross, source: 'cross-venue', sourceVenue: altPool.venue };
     }
   }
 
