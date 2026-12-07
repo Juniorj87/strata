@@ -41,7 +41,7 @@ import {
   waitForConfirmation,
 } from '../lib/asentum';
 import { TrajectoryGraphic } from '../ui/TrajectoryGraphic';
-import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
+import { heldBalanceOf, sortHeldFirst, TokenBalances, useWalletTokenBalances } from '../lib/walletTokens';
 
 const DEPLOYABLE_STRATEGIES = STRATEGIES.filter((s) => s.id !== 'custom');
 
@@ -56,15 +56,15 @@ function PoolPicker({
   open,
   pools,
   selectedKey,
-  heldAddresses,
+  balances,
   onSelect,
   onClose,
 }: {
   open: boolean;
   pools: MarketPool[];
   selectedKey: string;
-  /** Tokens the connected wallet holds, listed above the rest. */
-  heldAddresses: Set<string>;
+  /** Balances of the tokens the connected wallet holds, listed above the rest. */
+  balances: TokenBalances;
   onSelect: (key: string) => void;
   onClose: () => void;
 }) {
@@ -101,7 +101,7 @@ function PoolPicker({
       );
     }),
     (pool) => pool.tokenAddress,
-    heldAddresses,
+    balances,
   );
 
   return (
@@ -151,6 +151,7 @@ function PoolPicker({
             visible.map((pool) => {
               const key = `${pool.venue}:${pool.id}`;
               const active = key === selectedKey;
+              const held = heldBalanceOf(balances, pool.tokenAddress);
               return (
                 <button
                   key={key}
@@ -168,6 +169,11 @@ function PoolPicker({
                     <span className="block text-[11px] text-[#57585C] dark:text-neutral-400">
                       {pool.venue === 'auras' ? 'Auras AMM' : 'AseDex'} · Pool #{pool.id}
                     </span>
+                    {held !== undefined && (
+                      <span className="block text-[11px] font-medium text-[#18794E] dark:text-emerald-400">
+                        In wallet · {formatTokenUnits(held, pool.decimals, 4)} {pool.symbol}
+                      </span>
+                    )}
                   </span>
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#57585C] dark:text-neutral-400">
                     {formatAseAmount(pool.reserveNativeWei, 0)} ASE
@@ -299,7 +305,7 @@ export function ComposePage() {
     () => pools.map((pool) => pool.tokenAddress),
     [pools],
   );
-  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
+  const balances = useWalletTokenBalances(heldTokenAddresses, address);
 
   const planResult = useMemo(() => {
     if (!selectedPool) return { plan: null, error: '' };
@@ -1032,7 +1038,7 @@ export function ComposePage() {
         open={poolPickerOpen}
         pools={filteredPools}
         selectedKey={selectedPool ? `${selectedPool.venue}:${selectedPool.id}` : ''}
-        heldAddresses={heldAddresses}
+        balances={balances}
         onSelect={setSelectedPoolKey}
         onClose={() => setPoolPickerOpen(false)}
       />

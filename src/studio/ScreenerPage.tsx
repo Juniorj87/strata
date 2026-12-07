@@ -36,7 +36,7 @@ import {
 } from '../lib/asentum';
 import { useTheme } from '../context/ThemeContext';
 import { useWallet } from '../context/WalletContext';
-import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
+import { heldBalanceOf, sortHeldFirst, TokenBalances, useWalletTokenBalances } from '../lib/walletTokens';
 
 type Timeframe = '5m' | '15m' | '1h';
 type ChartViewMode = 'candles' | 'depth';
@@ -156,6 +156,7 @@ export function ScreenerPage() {
   const [candleSource, setCandleSource] = useState<CandleSource>('indexed');
   const [trades, setTrades] = useState<PoolTrade[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
   const [timeframe, setTimeframe] = useState<Timeframe>('5m');
   const [viewMode, setViewMode] = useState<ChartViewMode>('candles');
@@ -231,18 +232,24 @@ export function ScreenerPage() {
     () => pools.map((pool) => pool.tokenAddress),
     [pools],
   );
-  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
+  const balances = useWalletTokenBalances(heldTokenAddresses, address);
   // Wallet holdings first in the pair dropdown; the chart still keeps the
   // currently selected pool untouched.
   const orderedPools = useMemo(
-    () => sortHeldFirst(filteredPools, (pool) => pool.tokenAddress, heldAddresses),
-    [filteredPools, heldAddresses],
+    () => sortHeldFirst(filteredPools, (pool) => pool.tokenAddress, balances),
+    [filteredPools, balances],
   );
 
-  const loadSelectedChart = async (pool: MarketPool, poolList: MarketPool[] = pools) => {
-    setChartLoading(true);
-    setHoverIdx(null);
-    setDraftPoint(null);
+  const loadSelectedChart = async (
+    pool: MarketPool,
+    poolList: MarketPool[] = pools,
+    options: { silent?: boolean } = {},
+  ) => {
+    if (!options.silent) {
+      setChartLoading(true);
+      setHoverIdx(null);
+      setDraftPoint(null);
+    }
     try {
       const [{ candles: c, source }, t] = await Promise.all([
         fetchPoolCandlesWithFallback(pool, poolList),
@@ -251,15 +258,37 @@ export function ScreenerPage() {
       setCandles(c);
       setCandleSource(source);
       setTrades(t);
-      setViewMode('candles');
+      setLastUpdated(Date.now());
+      if (!options.silent) setViewMode('candles');
+    } catch {
+      // Keep the last good chart if a refresh fails; the next tick retries.
     } finally {
-      setChartLoading(false);
+      if (!options.silent) setChartLoading(false);
     }
   };
 
   useEffect(() => {
     if (!selectedPool) return;
     loadSelectedChart(selectedPool, pools);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPool?.venue, selectedPool?.id]);
+
+  // Live refresh: candles, trades and pool reserves kept a minute behind at
+  // most, without flashing the loading overlay or resetting the zoom.
+  useEffect(() => {
+    if (!selectedPool) return;
+    const { venue, id } = selectedPool;
+    const timer = window.setInterval(async () => {
+      try {
+        const list = await fetchLivePools();
+        setPools(list);
+        const fresh = list.find((p) => p.venue === venue && p.id === id) || selectedPool;
+        await loadSelectedChart(fresh, list, { silent: true });
+      } catch {
+        // Network hiccup: the next tick tries again.
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPool?.venue, selectedPool?.id]);
 
@@ -329,9 +358,9 @@ export function ScreenerPage() {
 
   // Visible slice of the candle window after zooming / panning.
   const totalBars = bars.length;
-  // Two bars is the tightest useful window, so even low-activity pools whose
-  // chart is built from a handful of trades can be zoomed with the wheel.
-  const minVisible = Math.min(2, Math.max(1, totalBars));
+  // Low-activity pools can produce only two or three candles; allow the window
+  // to shrink below that so the wheel still visibly zooms those charts.
+  const minVisible = totalBars <= 4 ? Math.max(1, totalBars - 1) : 4;
   const visibleCount = Math.max(
     minVisible,
     Math.min(totalBars || 1, Math.ceil(totalBars / Math.max(1, zoom))),
@@ -348,8 +377,13 @@ export function ScreenerPage() {
   };
 
   const zoomBy = (factor: number) => {
-    const maxZoom = Math.max(1, totalBars / minVisible);
-    setZoom(Math.min(maxZoom, Math.max(1, zoom * factor)));
+    if (viewMode !== 'candles' || !canNavigate) return;
+    const targetCount =
+      factor > 1
+        ? Math.max(minVisible, Math.floor(visibleCount / factor))
+        : Math.min(totalBars, Math.ceil(visibleCount / factor));
+    if (targetCount === visibleCount) return;
+    setZoom(Math.max(1, totalBars / targetCount));
     setWindowEnd(null);
     setHoverIdx(null);
   };
@@ -942,31 +976,30 @@ export function ScreenerPage() {
       const state = wheelStateRef.current;
       if (state.viewMode !== 'candles' || !state.canNavigate) return;
       event.preventDefault();
+      // Step by bars, not by a zoom factor: rounding a 1.25x factor keeps the
+      // same bar count on 2-3 candle charts and the wheel looks dead.
+      const nextCount =
+        event.deltaY < 0
+          ? Math.max(state.minVisible, Math.floor(state.visibleCount * 0.8))
+          : Math.min(state.totalBars, Math.ceil(state.visibleCount * 1.25));
+      if (nextCount === state.visibleCount) return;
       const rect = canvas.getBoundingClientRect();
       const plotW = Math.max(1, rect.width - 14 - 78);
       const rel = clamp((event.clientX - rect.left - 14) / plotW, 0, 1);
       const anchor = state.viewStart + rel * state.visibleCount;
-      const factor = event.deltaY < 0 ? 1.25 : 0.8;
-      const nextZoom = clamp(
-        state.zoom * factor,
-        1,
-        Math.max(1, state.totalBars / state.minVisible),
-      );
-      const nextCount = Math.max(
-        state.minVisible,
-        Math.min(state.totalBars, Math.ceil(state.totalBars / Math.max(1, nextZoom))),
-      );
       const nextEnd = clamp(
         Math.round(anchor + (1 - rel) * nextCount),
         nextCount,
         state.totalBars,
       );
-      setZoom(nextZoom);
+      setZoom(Math.max(1, state.totalBars / nextCount));
       setWindowEnd(nextEnd >= state.totalBars ? null : nextEnd);
       setHoverIdx(null);
     };
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onWheel);
+    // Listen on the canvas container so the loading overlay cannot swallow the wheel.
+    const target: HTMLElement = canvas.parentElement ?? canvas;
+    target.addEventListener('wheel', onWheel, { passive: false });
+    return () => target.removeEventListener('wheel', onWheel);
   }, [selectedPool?.venue, selectedPool?.id]);
 
   const pointerToChartPoint = (clientX: number, clientY: number): ChartPoint | null => {
@@ -1174,6 +1207,7 @@ export function ScreenerPage() {
                               orderedPools.map((pool) => {
                                 const key = `${pool.venue}:${pool.id}`;
                                 const isSelected = selectedPool && `${selectedPool.venue}:${selectedPool.id}` === key;
+                                const held = heldBalanceOf(balances, pool.tokenAddress);
                                 return (
                                   <button
                                     key={key}
@@ -1200,6 +1234,11 @@ export function ScreenerPage() {
                                       <div className="mt-0.5 text-[11px] text-[#57585C] dark:text-neutral-400 truncate">
                                         {pool.venue === 'auras' ? 'Auras' : 'AseDex'} #{pool.id}
                                       </div>
+                                      {held !== undefined && (
+                                        <div className="mt-0.5 text-[11px] font-medium text-[#18794E] dark:text-emerald-400 truncate">
+                                          In wallet · {formatTokenUnits(held, pool.decimals, 4)} {pool.symbol}
+                                        </div>
+                                      )}
                                     </div>
 
                                     <div className="text-right font-mono text-[11px] tabular-nums shrink-0">
@@ -1458,6 +1497,16 @@ export function ScreenerPage() {
                           : candleSource === 'trades'
                             ? 'Built from recent swaps'
                             : 'Live on-chain spot baseline'}
+                      </span>
+                    )}
+                    {lastUpdated !== null && (
+                      <span className="mr-2 text-[11px] text-[#57585C] dark:text-neutral-400">
+                        Updated{' '}
+                        {new Date(lastUpdated).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
                       </span>
                     )}
                     <button

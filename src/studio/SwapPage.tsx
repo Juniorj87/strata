@@ -39,13 +39,13 @@ import {
   executeSplitPlan,
 } from '../lib/routing';
 import { assessPoolDepth, assessPriceImpact } from '../lib/poolSafety';
-import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
+import { heldBalanceOf, sortHeldFirst, TokenBalances, useWalletTokenBalances } from '../lib/walletTokens';
 
 function TokenPicker({
   open,
   title,
   assets,
-  heldAddresses,
+  balances,
   excludeAddress,
   onSelect,
   onClose,
@@ -53,8 +53,8 @@ function TokenPicker({
   open: boolean;
   title: string;
   assets: RouteAsset[];
-  /** Tokens the connected wallet holds, listed above the rest. */
-  heldAddresses: Set<string>;
+  /** Balances of the tokens the connected wallet holds, listed above the rest. */
+  balances: TokenBalances;
   excludeAddress?: string;
   onSelect: (asset: RouteAsset) => void;
   onClose: () => void;
@@ -92,7 +92,7 @@ function TokenPicker({
           asset.address.toLowerCase().includes(term),
       ),
     (asset) => asset.address,
-    heldAddresses,
+    balances,
   );
 
   return (
@@ -137,19 +137,29 @@ function TokenPicker({
               No live pool matches that search.
             </p>
           ) : (
-            visible.map((asset) => (
-              <button
-                key={asset.address}
-                type="button"
-                onClick={() => onSelect(asset)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-[#EFECE4]/70 dark:hover:bg-white/[0.05]"
-              >
-                <span className="text-sm font-medium">{asset.symbol}</span>
-                <span className="font-mono text-[11px] text-[#57585C] dark:text-neutral-400">
-                  {asset.isNative ? 'native ASE' : shortAddress(asset.address)}
-                </span>
-              </button>
-            ))
+            visible.map((asset) => {
+              const held = heldBalanceOf(balances, asset.address);
+              return (
+                <button
+                  key={asset.address}
+                  type="button"
+                  onClick={() => onSelect(asset)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-[#EFECE4]/70 dark:hover:bg-white/[0.05]"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{asset.symbol}</span>
+                    {held !== undefined && (
+                      <span className="block text-[11px] font-medium text-[#18794E] dark:text-emerald-400">
+                        In wallet · {formatTokenUnits(held, asset.decimals, 4)} {asset.symbol}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-[#57585C] dark:text-neutral-400">
+                    {asset.isNative ? 'native ASE' : shortAddress(asset.address)}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
 
@@ -191,7 +201,7 @@ export function SwapPage() {
     () => assets.filter((asset) => !asset.isNative).map((asset) => asset.address),
     [assets],
   );
-  const heldAddresses = useHeldTokenAddresses(heldTokenAddresses, address);
+  const balances = useWalletTokenBalances(heldTokenAddresses, address);
   const fromAsset = useMemo(
     () => assets.find((a) => a.address === fromAddress) || NATIVE_ASSET,
     [assets, fromAddress],
@@ -736,7 +746,7 @@ export function SwapPage() {
         open={picker === 'in'}
         title="You pay"
         assets={assets}
-        heldAddresses={heldAddresses}
+        balances={balances}
         excludeAddress={toAddress}
         onSelect={selectIn}
         onClose={() => setPicker(null)}
@@ -745,7 +755,7 @@ export function SwapPage() {
         open={picker === 'out'}
         title="You receive"
         assets={assets}
-        heldAddresses={heldAddresses}
+        balances={balances}
         excludeAddress={fromAddress}
         onSelect={selectOut}
         onClose={() => setPicker(null)}

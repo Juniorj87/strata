@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fetchTokenBalance, toHexAddress } from './asentum';
 
 /**
- * Which of the listed tokens the connected wallet actually holds. Token
- * pickers use it to surface the user's own holdings above the rest of the
- * live market list.
+ * Which of the listed tokens the connected wallet actually holds, and how
+ * much. Token pickers use it to surface the user's own holdings above the
+ * rest of the live market list and to label them with their balance.
  *
  * Balances are cached briefly so switching between the swap, bot, chart and
  * limit-order pages does not re-query the same token over and over.
@@ -13,13 +13,15 @@ import { fetchTokenBalance, toHexAddress } from './asentum';
 const CACHE_TTL_MS = 30_000;
 const BATCH_SIZE = 6;
 
-const balanceCache = new Map<string, { held: boolean; at: number }>();
+export type TokenBalances = Map<string, bigint>;
 
-export function useHeldTokenAddresses(
+const balanceCache = new Map<string, { balance: bigint; at: number }>();
+
+export function useWalletTokenBalances(
   tokenAddresses: string[],
   ownerAddress: string | null,
-): Set<string> {
-  const [held, setHeld] = useState<Set<string>>(() => new Set());
+): TokenBalances {
+  const [balances, setBalances] = useState<TokenBalances>(() => new Map());
   const key = tokenAddresses
     .map((token) => toHexAddress(token))
     .filter(Boolean)
@@ -28,7 +30,7 @@ export function useHeldTokenAddresses(
 
   useEffect(() => {
     if (!ownerAddress || !key) {
-      setHeld(new Set());
+      setBalances(new Map());
       return;
     }
 
@@ -36,26 +38,31 @@ export function useHeldTokenAddresses(
     let active = true;
 
     (async () => {
-      const next = new Set<string>();
+      const next: TokenBalances = new Map();
       for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
         const batch = tokens.slice(i, i + BATCH_SIZE);
         const results = await Promise.all(
           batch.map(async (token) => {
             const cacheKey = `${ownerAddress}:${token}`;
             const cached = balanceCache.get(cacheKey);
-            if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.held;
-            const balance = await fetchTokenBalance(token, ownerAddress);
-            const isHeld = balance > 0n;
-            balanceCache.set(cacheKey, { held: isHeld, at: Date.now() });
-            return isHeld;
+            if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.balance;
+            let balance = 0n;
+            try {
+              balance = await fetchTokenBalance(token, ownerAddress);
+            } catch {
+              // A token whose contract does not answer is simply not held.
+              balance = 0n;
+            }
+            balanceCache.set(cacheKey, { balance, at: Date.now() });
+            return balance;
           }),
         );
         if (!active) return;
         batch.forEach((token, idx) => {
-          if (results[idx]) next.add(token);
+          if (results[idx] > 0n) next.set(token, results[idx]);
         });
       }
-      if (active) setHeld(next);
+      if (active) setBalances(next);
     })();
 
     return () => {
@@ -63,14 +70,31 @@ export function useHeldTokenAddresses(
     };
   }, [ownerAddress, key]);
 
-  return held;
+  return balances;
+}
+
+/** Just the addresses of held tokens, for ordering lists. */
+export function useHeldTokenAddresses(
+  tokenAddresses: string[],
+  ownerAddress: string | null,
+): Set<string> {
+  const balances = useWalletTokenBalances(tokenAddresses, ownerAddress);
+  return useMemo(() => new Set(balances.keys()), [balances]);
+}
+
+/** Reads a held balance in the normalized address format used as the map key. */
+export function heldBalanceOf(
+  balances: TokenBalances,
+  address: string,
+): bigint | undefined {
+  return balances.get(toHexAddress(address));
 }
 
 /** Stable sort: wallet holdings first, original order otherwise. */
 export function sortHeldFirst<T>(
   items: T[],
   getAddress: (item: T) => string,
-  held: Set<string>,
+  held: { has(address: string): boolean },
 ): T[] {
   return items
     .map((item, index) => ({
