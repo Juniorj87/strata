@@ -7,8 +7,6 @@
  * reached the origin and the chart fell back to a flat spot baseline. Fetching
  * from the edge with a plain request avoids that fingerprint.
  */
-export const config = { runtime: 'edge' };
-
 const ALLOWED = new Set(['pools', 'tokens', 'candles', 'trades']);
 const UPSTREAM = 'https://api.asepad.fun';
 
@@ -22,14 +20,12 @@ function json(body, status, cache) {
   });
 }
 
-export default async function handler(request) {
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api\/asepad\/?/, '');
-  const resource = path.replace(/^api\//, '').split('/')[0];
+export async function proxyAsePad(request, resource) {
   if (!ALLOWED.has(resource)) return json({ error: 'not found' }, 404, 'no-store');
 
+  const search = new URL(request.url).search;
   try {
-    const upstream = await fetch(`${UPSTREAM}/${path}${url.search}`, {
+    const upstream = await fetch(`${UPSTREAM}/api/${resource}${search}`, {
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(10000),
     });
