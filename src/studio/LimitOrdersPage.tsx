@@ -20,7 +20,7 @@ import {
   shortAddress,
   waitForConfirmation,
 } from '../lib/asentum';
-import { sortHeldFirst, useHeldTokenAddresses } from '../lib/walletTokens';
+import { heldBalanceOf, sortHeldFirst, useWalletTokenBalances } from '../lib/walletTokens';
 import {
   cancelLimitOrder,
   createLimitOrder,
@@ -74,7 +74,7 @@ export function LimitOrdersPage() {
     [pools, poolKey],
   );
 
-  const heldAddresses = useHeldTokenAddresses(
+  const balances = useWalletTokenBalances(
     useMemo(() => pools.map((pool) => pool.tokenAddress), [pools]),
     address,
   );
@@ -84,9 +84,9 @@ export function LimitOrdersPage() {
       sortHeldFirst(
         pools.filter((pool) => pool.venue === 'auras'),
         (pool) => pool.tokenAddress,
-        heldAddresses,
+        balances,
       ),
-    [pools, heldAddresses],
+    [pools, balances],
   );
 
   useEffect(() => {
@@ -333,11 +333,17 @@ export function LimitOrdersPage() {
                   onChange={(e) => setPoolKey(e.target.value)}
                   className="mt-1.5 w-full border border-black/15 bg-white px-3.5 py-2.5 text-sm focus:border-[#D9481F] focus:outline-none dark:border-white/15 dark:bg-[#111210]"
                 >
-                  {aurasPools.map((p) => (
-                    <option key={`${p.venue}:${p.id}`} value={`${p.venue}:${p.id}`}>
-                      {p.symbol} / ASE — Pool #{p.id} · {formatAseAmount(p.reserveNativeWei, 0)} ASE
-                    </option>
-                  ))}
+                  {aurasPools.map((p) => {
+                    const held = heldBalanceOf(balances, p.tokenAddress);
+                    return (
+                      <option key={`${p.venue}:${p.id}`} value={`${p.venue}:${p.id}`}>
+                        {p.symbol} / ASE — Pool #{p.id} · {formatAseAmount(p.reserveNativeWei, 0)} ASE
+                        {held !== undefined
+                          ? ` · In wallet ${formatTokenUnits(held, p.decimals, 4)} ${p.symbol}`
+                          : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               )}
               {selectedPool && (

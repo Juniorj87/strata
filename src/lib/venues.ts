@@ -8,6 +8,13 @@ import {
   viewContract,
 } from './asentum';
 
+/** Indexers sometimes stall; never let the chart hang on a silent socket. */
+function fetchWithTimeout(url: string, timeoutMs = 10_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 export type VenueId = 'auras' | 'asedex';
 
 export interface VenueMetadata {
@@ -174,7 +181,7 @@ async function fetchAsePadTokenDirectory(): Promise<
 > {
   const map = new Map(KNOWN_TESTNET_TOKENS);
   try {
-    const res = await fetch(`${ASEPAD_FETCH_URL}/api/tokens`);
+    const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/tokens`);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.tokens)) {
@@ -326,7 +333,7 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
   // Fetch top-traded pools directly from AsePad indexer sorted by 24h ASE volume
   const fetchTopTradedIndexedPools = async (): Promise<MarketPool[]> => {
     try {
-      const res = await fetch(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
+      const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
       if (!res.ok) return [];
       const data = await res.json();
       const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
@@ -412,7 +419,7 @@ export async function fetchLivePools(): Promise<MarketPool[]> {
   > => {
     const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
     try {
-      const res = await fetch(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
+      const res = await fetchWithTimeout(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
       if (!res.ok) return map;
       const data = await res.json();
       const pairs = Array.isArray(data?.pairs) ? data.pairs : [];
@@ -501,7 +508,7 @@ export async function fetchPoolCandles(ammAddress: string, poolId: string): Prom
     const url = isAuras
       ? `${AURAS_INDEXER_FETCH_URL}/api/candles?pool=${encodeURIComponent(`auras2-${poolId}`)}&interval=3600&from=${Math.floor(Date.now() / 1000) - 30 * 86400}`
       : `${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(`${toHexAddress(ammAddress)}:${poolId}`)}`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url);
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.candles) ? data.candles : [];
@@ -530,7 +537,7 @@ export async function fetchPoolTrades(
   try {
     const isAuras = toHexAddress(ammAddress).toLowerCase() === AURAS_AMM.toLowerCase();
     if (isAuras) {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `${AURAS_INDEXER_FETCH_URL}/api/trades?pool=${encodeURIComponent(`auras2-${poolId}`)}&limit=${limit}`,
       );
       if (!res.ok) return [];
@@ -554,7 +561,7 @@ export async function fetchPoolTrades(
       });
     }
     const poolKey = `${toHexAddress(ammAddress)}:${poolId}`;
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${ASEPAD_FETCH_URL}/api/trades?pool=${encodeURIComponent(poolKey)}&limit=${limit}`,
     );
     if (!res.ok) return [];
