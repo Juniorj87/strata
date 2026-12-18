@@ -36,11 +36,11 @@ export function MarketsPage() {
   const [sortBy, setSortBy] = useState<SortMode>('volume');
   const [query, setQuery] = useState('');
 
-  const load = async () => {
+  const load = async (force = false) => {
     setLoading(true);
     setError('');
     try {
-      const [p, s] = await Promise.all([fetchLivePools(), fetchVenueStats()]);
+      const [p, s] = await Promise.all([fetchLivePools(force), fetchVenueStats(force)]);
       setPools(p);
       setStats(s);
     } catch (err) {
@@ -51,7 +51,7 @@ export function MarketsPage() {
   };
 
   useEffect(() => {
-    load();
+    load(false);
   }, []);
 
   const filtered = useMemo(() => {
@@ -102,7 +102,7 @@ export function MarketsPage() {
 
         <button
           type="button"
-          onClick={load}
+          onClick={() => load(true)}
           disabled={loading}
           className="inline-flex items-center gap-1.5 border border-black/15 bg-white px-3.5 py-2 text-xs font-medium hover:bg-[#EFECE4] dark:border-white/15 dark:bg-[#1A1A17] dark:hover:bg-white/5"
         >

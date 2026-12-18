@@ -176,30 +176,81 @@ function computeSpotPrice(reserveTokenWei: string, reserveNativeWei: string, dec
   }
 }
 
-async function fetchAsePadTokenDirectory(): Promise<
-  Map<string, { symbol: string; name: string; decimals: number }>
-> {
-  const map = new Map(KNOWN_TESTNET_TOKENS);
+const TOKEN_META_STORAGE_KEY = 'strata.tokenMeta.v1';
+const POOLS_STORAGE_KEY = 'strata.livePools.v1';
+const POOLS_FRESH_TTL_MS = 25_000;
+const POOLS_STALE_MAX_MS = 10 * 60_000;
+const DIRECTORY_TTL_MS = 120_000;
+
+let cachedDirectory: { at: number; map: Map<string, { symbol: string; name: string; decimals: number }> } | null = null;
+let directoryInFlight: Promise<Map<string, { symbol: string; name: string; decimals: number }>> | null = null;
+
+function loadStoredTokenMeta(map: Map<string, { symbol: string; name: string; decimals: number }>): void {
   try {
-    const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/tokens`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.tokens)) {
-        for (const t of data.tokens) {
-          if (t.address && t.symbol) {
-            map.set(String(t.address).toLowerCase(), {
-              symbol: String(t.symbol),
-              name: String(t.name || t.symbol),
-              decimals: typeof t.decimals === 'number' ? t.decimals : 18,
-            });
-          }
-        }
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(TOKEN_META_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, { symbol: string; name: string; decimals: number }>;
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.symbol === 'string' && !map.has(k)) {
+        map.set(k, v);
       }
     }
   } catch {
-    // fallback silently to on-chain symbol resolution
+    // ignore storage errors
   }
-  return map;
+}
+
+function saveStoredTokenMeta(key: string, meta: { symbol: string; name: string; decimals: number }): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(TOKEN_META_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    parsed[key] = meta;
+    window.localStorage.setItem(TOKEN_META_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function fetchAsePadTokenDirectory(): Promise<
+  Map<string, { symbol: string; name: string; decimals: number }>
+> {
+  if (cachedDirectory && Date.now() - cachedDirectory.at < DIRECTORY_TTL_MS) {
+    return cachedDirectory.map;
+  }
+  if (directoryInFlight) return directoryInFlight;
+
+  directoryInFlight = (async () => {
+    const map = new Map(KNOWN_TESTNET_TOKENS);
+    loadStoredTokenMeta(map);
+    try {
+      const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/tokens`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.tokens)) {
+          for (const t of data.tokens) {
+            if (t.address && t.symbol) {
+              map.set(String(t.address).toLowerCase(), {
+                symbol: String(t.symbol),
+                name: String(t.name || t.symbol),
+                decimals: typeof t.decimals === 'number' ? t.decimals : 18,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // fallback silently to on-chain symbol resolution
+    }
+    cachedDirectory = { at: Date.now(), map };
+    return map;
+  })().finally(() => {
+    directoryInFlight = null;
+  });
+
+  return directoryInFlight;
 }
 
 async function resolveTokenMeta(
@@ -228,6 +279,7 @@ async function resolveTokenMeta(
         : 18;
     const meta = { symbol, name, decimals: dec };
     directory.set(key, meta);
+    saveStoredTokenMeta(key, meta);
     return meta;
   } catch {
     return {
@@ -244,399 +296,485 @@ export async function fetchVenuePoolCount(venue: VenueId): Promise<number> {
   return Number(count || 0);
 }
 
-export async function fetchVenueStats(): Promise<VenuePlatformStats[]> {
-  const results: VenuePlatformStats[] = [];
+let cachedVenueStats: { at: number; value: VenuePlatformStats[] } | null = null;
+let venueStatsInFlight: Promise<VenuePlatformStats[]> | null = null;
 
-  const [aurasCount, asedexStats] = await Promise.allSettled([
-    fetchVenuePoolCount('auras'),
-    viewContract<{
-      poolCount: string;
-      realAseTvlWei: string;
-      aseSwapVolumeWei: string;
-      swapCount: string;
-    }>(ASEDEX_AMM, 'platformStats', []),
-  ]);
-
-  if (aurasCount.status === 'fulfilled') {
-    results.push({
-      venue: 'auras',
-      poolCount: aurasCount.value,
-    });
+export async function fetchVenueStats(forceRefresh = false): Promise<VenuePlatformStats[]> {
+  if (!forceRefresh && cachedVenueStats && Date.now() - cachedVenueStats.at < POOLS_FRESH_TTL_MS) {
+    return cachedVenueStats.value;
   }
+  if (!forceRefresh && venueStatsInFlight) return venueStatsInFlight;
 
-  if (asedexStats.status === 'fulfilled' && asedexStats.value) {
-    results.push({
-      venue: 'asedex',
-      poolCount: Number(asedexStats.value.poolCount || 0),
-      realAseTvlWei: asedexStats.value.realAseTvlWei,
-      aseSwapVolumeWei: asedexStats.value.aseSwapVolumeWei,
-      swapCount: asedexStats.value.swapCount,
-    });
-  }
+  venueStatsInFlight = (async () => {
+    const results: VenuePlatformStats[] = [];
 
-  return results;
+    const [aurasCount, asedexStats] = await Promise.allSettled([
+      fetchVenuePoolCount('auras'),
+      viewContract<{
+        poolCount: string;
+        realAseTvlWei: string;
+        aseSwapVolumeWei: string;
+        swapCount: string;
+      }>(ASEDEX_AMM, 'platformStats', []),
+    ]);
+
+    if (aurasCount.status === 'fulfilled') {
+      results.push({
+        venue: 'auras',
+        poolCount: aurasCount.value,
+      });
+    }
+
+    if (asedexStats.status === 'fulfilled' && asedexStats.value) {
+      results.push({
+        venue: 'asedex',
+        poolCount: Number(asedexStats.value.poolCount || 0),
+        realAseTvlWei: asedexStats.value.realAseTvlWei,
+        aseSwapVolumeWei: asedexStats.value.aseSwapVolumeWei,
+        swapCount: asedexStats.value.swapCount,
+      });
+    }
+
+    if (results.length > 0) {
+      cachedVenueStats = { at: Date.now(), value: results };
+    }
+    return results;
+  })().finally(() => {
+    venueStatsInFlight = null;
+  });
+
+  return venueStatsInFlight;
 }
 
-export async function fetchLivePools(): Promise<MarketPool[]> {
-  const directory = await fetchAsePadTokenDirectory();
+let cachedLivePools: { at: number; value: MarketPool[] } | null = null;
+let livePoolsInFlight: Promise<MarketPool[]> | null = null;
 
-  const aurasSeedIds = Array.from({ length: 15 }, (_, i) => String(i + 1));
-  const asedexSeedIds = ['1', '1466', '1483', '1487'];
+function readStoredPools(): MarketPool[] | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(POOLS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: number; value?: MarketPool[] };
+    if (!parsed || typeof parsed.at !== 'number' || !Array.isArray(parsed.value)) return null;
+    if (Date.now() - parsed.at > POOLS_STALE_MAX_MS || parsed.value.length === 0) return null;
+    return parsed.value;
+  } catch {
+    return null;
+  }
+}
 
-  const loadPoolOnChain = async (venue: VenueId, id: string): Promise<MarketPool | null> => {
-    const amm = VENUES[venue].contractAddress;
-    try {
-      const p = await viewContract<RawPoolResponse>(amm, 'getPool', [id]);
-      if (!p || !p.token0 || !p.token1) return null;
-      const r0 = BigInt(safeParseWeiString(p.reserve0));
-      const r1 = BigInt(safeParseWeiString(p.reserve1));
-      if (r0 <= 0n || r1 <= 0n) return null;
+function writeStoredPools(pools: MarketPool[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || pools.length === 0) return;
+    window.localStorage.setItem(POOLS_STORAGE_KEY, JSON.stringify({ at: Date.now(), value: pools }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
-      const t0 = p.token0.toLowerCase();
-      const t1 = p.token1.toLowerCase();
-      const nativeLower = NATIVE_TOKEN.toLowerCase();
-      if (t0 !== nativeLower && t1 !== nativeLower) return null;
+export async function fetchLivePools(forceRefresh = false): Promise<MarketPool[]> {
+  if (!forceRefresh && cachedLivePools && Date.now() - cachedLivePools.at < POOLS_FRESH_TTL_MS) {
+    return cachedLivePools.value;
+  }
 
-      const tokenIs0 = t1 === nativeLower;
-      const tokenAddress = tokenIs0 ? p.token0 : p.token1;
-      const reserveTokenWei = tokenIs0 ? r0.toString() : r1.toString();
-      const reserveNativeWei = tokenIs0 ? r1.toString() : r0.toString();
-
-      const meta = await resolveTokenMeta(tokenAddress, directory);
-      const priceAsePerToken = computeSpotPrice(reserveTokenWei, reserveNativeWei, meta.decimals);
-      const volAseNum = p.volumeAseWei ? Number(p.volumeAseWei) / 1e18 : 0;
-
-      return {
-        id: String(p.id || id),
-        venue,
-        ammAddress: amm,
-        tokenAddress: toHexAddress(tokenAddress),
-        symbol: meta.symbol,
-        name: meta.name,
-        decimals: meta.decimals,
-        reserveTokenWei,
-        reserveNativeWei,
-        feeBps: String(p.feeBps || '30'),
-        priceAsePerToken,
-        price0Cumulative: String(p.price0Cumulative || '0'),
-        price1Cumulative: String(p.price1Cumulative || '0'),
-        lastTs: String(p.lastTs || '0'),
-        volumeAseWei: p.volumeAseWei,
-        volume24hAse: Number.isFinite(volAseNum) && volAseNum > 0 ? volAseNum : 0,
-        swapCount: p.swapCount,
-      };
-    } catch {
-      return null;
+  if (!forceRefresh) {
+    const stored = readStoredPools();
+    if (stored) {
+      cachedLivePools = { at: Date.now() - POOLS_FRESH_TTL_MS + 3_000, value: stored };
+      if (!livePoolsInFlight) {
+        void refreshLivePoolsInternal();
+      }
+      return stored;
     }
-  };
+  }
 
-  // Fetch top-traded pools directly from AsePad indexer sorted by 24h ASE volume
-  const fetchTopTradedIndexedPools = async (): Promise<MarketPool[]> => {
-    try {
-      const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
-      if (!res.ok) return [];
-      const data = await res.json();
-      const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
-      const nativeLower = NATIVE_TOKEN.toLowerCase();
+  return refreshLivePoolsInternal();
+}
 
-      const parsed: MarketPool[] = [];
-      for (const row of rawList) {
-        const dexLower = String(row.dex || '').toLowerCase();
-        const venue: VenueId | null =
-          dexLower === ASEDEX_AMM.toLowerCase()
-            ? 'asedex'
-            : dexLower === AURAS_AMM.toLowerCase()
-              ? 'auras'
-              : null;
-        if (!venue) continue;
+function refreshLivePoolsInternal(): Promise<MarketPool[]> {
+  if (livePoolsInFlight) return livePoolsInFlight;
 
-        const t0 = String(row.token0 || '').toLowerCase();
-        const t1 = String(row.token1 || '').toLowerCase();
-        if (t0 !== nativeLower && t1 !== nativeLower) continue;
+  livePoolsInFlight = (async (): Promise<MarketPool[]> => {
+    const aurasSeedIds = Array.from({ length: 15 }, (_, i) => String(i + 1));
+    const asedexSeedIds = ['1', '1466', '1483', '1487'];
+
+    const loadPoolOnChain = async (
+      venue: VenueId,
+      id: string,
+      directory: Map<string, { symbol: string; name: string; decimals: number }>,
+    ): Promise<MarketPool | null> => {
+      const amm = VENUES[venue].contractAddress;
+      try {
+        const p = await viewContract<RawPoolResponse>(amm, 'getPool', [id]);
+        if (!p || !p.token0 || !p.token1) return null;
+        const r0 = BigInt(safeParseWeiString(p.reserve0));
+        const r1 = BigInt(safeParseWeiString(p.reserve1));
+        if (r0 <= 0n || r1 <= 0n) return null;
+
+        const t0 = p.token0.toLowerCase();
+        const t1 = p.token1.toLowerCase();
+        const nativeLower = NATIVE_TOKEN.toLowerCase();
+        if (t0 !== nativeLower && t1 !== nativeLower) return null;
 
         const tokenIs0 = t1 === nativeLower;
-        const tokenAddress = tokenIs0 ? row.token0 : row.token1;
-        const reserveTokenWei = safeParseWeiString(tokenIs0 ? row.reserve0 : row.reserve1);
-        const reserveNativeWei = safeParseWeiString(tokenIs0 ? row.reserve1 : row.reserve0);
+        const tokenAddress = tokenIs0 ? p.token0 : p.token1;
+        const reserveTokenWei = tokenIs0 ? r0.toString() : r1.toString();
+        const reserveNativeWei = tokenIs0 ? r1.toString() : r0.toString();
 
-        try {
-          if (BigInt(reserveTokenWei) <= 0n || BigInt(reserveNativeWei) <= 0n) continue;
-        } catch {
-          continue;
-        }
+        const meta = await resolveTokenMeta(tokenAddress, directory);
+        const priceAsePerToken = computeSpotPrice(reserveTokenWei, reserveNativeWei, meta.decimals);
+        const volAseNum = p.volumeAseWei ? Number(p.volumeAseWei) / 1e18 : 0;
 
-        const dirMeta = directory.get(tokenAddress.toLowerCase());
-        const symbolRaw = tokenIs0 ? row.t0_symbol : row.t1_symbol;
-        const nameRaw = tokenIs0 ? row.t0_name : row.t1_name;
-        const decRaw = tokenIs0 ? row.t0_decimals : row.t1_decimals;
-
-        const symbol =
-          (symbolRaw && String(symbolRaw).trim()) ||
-          dirMeta?.symbol ||
-          `TKN-${tokenAddress.slice(2, 6).toUpperCase()}`;
-        const name = (nameRaw && String(nameRaw).trim()) || dirMeta?.name || symbol;
-        const decimals =
-          typeof decRaw === 'number' && Number.isInteger(decRaw)
-            ? decRaw
-            : dirMeta?.decimals || 18;
-
-        if (!dirMeta && symbolRaw) {
-          directory.set(tokenAddress.toLowerCase(), { symbol, name, decimals });
-        }
-
-        const vol24Num = Number(row.vol24_ase || 0) / 1e18;
-        const tvlUsd = typeof row.f_tvl === 'number' ? row.f_tvl : typeof row.tvl_usd === 'number' ? row.tvl_usd : undefined;
-        const priceAsePerToken = computeSpotPrice(reserveTokenWei, reserveNativeWei, decimals);
-
-        parsed.push({
-          id: String(row.pool_id),
+        return {
+          id: String(p.id || id),
           venue,
-          ammAddress: VENUES[venue].contractAddress,
+          ammAddress: amm,
           tokenAddress: toHexAddress(tokenAddress),
+          symbol: meta.symbol,
+          name: meta.name,
+          decimals: meta.decimals,
+          reserveTokenWei,
+          reserveNativeWei,
+          feeBps: String(p.feeBps || '30'),
+          priceAsePerToken,
+          price0Cumulative: String(p.price0Cumulative || '0'),
+          price1Cumulative: String(p.price1Cumulative || '0'),
+          lastTs: String(p.lastTs || '0'),
+          volumeAseWei: p.volumeAseWei,
+          volume24hAse: Number.isFinite(volAseNum) && volAseNum > 0 ? volAseNum : 0,
+          swapCount: p.swapCount,
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    const fetchTopTradedIndexedPools = async (
+      directory: Map<string, { symbol: string; name: string; decimals: number }>,
+    ): Promise<MarketPool[]> => {
+      try {
+        const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
+        if (!res.ok) return [];
+        const data = await res.json();
+        const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
+        const nativeLower = NATIVE_TOKEN.toLowerCase();
+
+        const parsed: MarketPool[] = [];
+        for (const row of rawList) {
+          const dexLower = String(row.dex || '').toLowerCase();
+          const venue: VenueId | null =
+            dexLower === ASEDEX_AMM.toLowerCase()
+              ? 'asedex'
+              : dexLower === AURAS_AMM.toLowerCase()
+                ? 'auras'
+                : null;
+          if (!venue) continue;
+
+          const t0 = String(row.token0 || '').toLowerCase();
+          const t1 = String(row.token1 || '').toLowerCase();
+          if (t0 !== nativeLower && t1 !== nativeLower) continue;
+
+          const tokenIs0 = t1 === nativeLower;
+          const tokenAddress = tokenIs0 ? row.token0 : row.token1;
+          const reserveTokenWei = safeParseWeiString(tokenIs0 ? row.reserve0 : row.reserve1);
+          const reserveNativeWei = safeParseWeiString(tokenIs0 ? row.reserve1 : row.reserve0);
+
+          try {
+            if (BigInt(reserveTokenWei) <= 0n || BigInt(reserveNativeWei) <= 0n) continue;
+          } catch {
+            continue;
+          }
+
+          const dirMeta = directory.get(tokenAddress.toLowerCase());
+          const symbolRaw = tokenIs0 ? row.t0_symbol : row.t1_symbol;
+          const nameRaw = tokenIs0 ? row.t0_name : row.t1_name;
+          const decRaw = tokenIs0 ? row.t0_decimals : row.t1_decimals;
+
+          const symbol =
+            (symbolRaw && String(symbolRaw).trim()) ||
+            dirMeta?.symbol ||
+            `TKN-${tokenAddress.slice(2, 6).toUpperCase()}`;
+          const name = (nameRaw && String(nameRaw).trim()) || dirMeta?.name || symbol;
+          const decimals =
+            typeof decRaw === 'number' && Number.isInteger(decRaw)
+              ? decRaw
+              : dirMeta?.decimals || 18;
+
+          if (!dirMeta && symbolRaw) {
+            directory.set(tokenAddress.toLowerCase(), { symbol, name, decimals });
+          }
+
+          const vol24Num = Number(row.vol24_ase || 0) / 1e18;
+          const tvlUsd = typeof row.f_tvl === 'number' ? row.f_tvl : typeof row.tvl_usd === 'number' ? row.tvl_usd : undefined;
+          const priceAsePerToken = computeSpotPrice(reserveTokenWei, reserveNativeWei, decimals);
+
+          parsed.push({
+            id: String(row.pool_id),
+            venue,
+            ammAddress: VENUES[venue].contractAddress,
+            tokenAddress: toHexAddress(tokenAddress),
+            symbol,
+            name,
+            decimals,
+            reserveTokenWei,
+            reserveNativeWei,
+            feeBps: String(row.fee_bps ?? 30),
+            priceAsePerToken,
+            price0Cumulative: '0',
+            price1Cumulative: '0',
+            lastTs: row.updated_at ? String(Math.floor(row.updated_at / 1000)) : '0',
+            volume24hAse: Number.isFinite(vol24Num) && vol24Num > 0 ? vol24Num : 0,
+            tvlUsd,
+            updatedAt: row.updated_at || undefined,
+          });
+        }
+        return parsed;
+      } catch {
+        return [];
+      }
+    };
+
+    const fetchAurasIndexedPairs = async (): Promise<Record<string, unknown>[]> => {
+      try {
+        const res = await fetchWithTimeout(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.pairs) ? (data.pairs as Record<string, unknown>[]) : [];
+      } catch {
+        // The Auras indexer is best effort; on-chain seeds still cover the venue.
+        return [];
+      }
+    };
+
+    // Fetch directory and Auras indexed pairs in parallel immediately.
+    const [directory, aurasPairs] = await Promise.all([
+      fetchAsePadTokenDirectory(),
+      fetchAurasIndexedPairs(),
+    ]);
+
+    const buildAurasIndexedPools = (
+      pairs: Record<string, unknown>[],
+      dir: Map<string, { symbol: string; name: string; decimals: number }>,
+    ): MarketPool[] => {
+      const nativeLower = NATIVE_TOKEN.toLowerCase();
+      const aurasLower = AURAS_AMM.toLowerCase();
+      const pools: MarketPool[] = [];
+
+      for (const row of pairs) {
+        if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
+        const id = String(row?.chainPoolId || '').trim();
+        if (!id) continue;
+        const t0 = String(row?.token0 || '').toLowerCase();
+        const t1 = String(row?.token1 || '').toLowerCase();
+        const nativeIsT1 = t1 === nativeLower;
+        if (!nativeIsT1 && t0 !== nativeLower) continue;
+
+        const priceQuotePerBase = Number(row?.price ?? 0);
+        const tvlNative = Number(row?.tvlQuote ?? 0);
+        if (!(priceQuotePerBase > 0) || !(tvlNative > 0)) continue;
+        const asePerToken = nativeIsT1 ? priceQuotePerBase : 1 / priceQuotePerBase;
+        if (!(asePerToken > 0) || !Number.isFinite(asePerToken)) continue;
+
+        const reserveNative = tvlNative / 2;
+        const reserveToken = reserveNative / asePerToken;
+        if (!(reserveNative > 0) || !(reserveToken > 0)) continue;
+
+        const tokenAddress = toHexAddress(String(nativeIsT1 ? row.token0 : row.token1));
+        const dirMeta = dir.get(tokenAddress.toLowerCase());
+        const symbolRaw = String((nativeIsT1 ? row.base : row.quote) || '').trim();
+        const symbol = dirMeta?.symbol || symbolRaw || `TKN-${tokenAddress.slice(2, 6).toUpperCase()}`;
+        const name = dirMeta?.name || symbol;
+        const decimals = dirMeta?.decimals ?? 18;
+
+        const volume24 = Number(row?.volume24 ?? 0);
+        const volumeAse =
+          Number.isFinite(volume24) && volume24 > 0
+            ? nativeIsT1
+              ? volume24
+              : volume24 * asePerToken
+            : 0;
+        const trades24 = Number(row?.trades24 ?? 0);
+        const lastTrade = row?.lastTradeAt ? Date.parse(String(row.lastTradeAt)) : NaN;
+
+        pools.push({
+          id,
+          venue: 'auras',
+          ammAddress: AURAS_AMM,
+          tokenAddress,
           symbol,
           name,
           decimals,
-          reserveTokenWei,
-          reserveNativeWei,
-          feeBps: String(row.fee_bps ?? 30),
-          priceAsePerToken,
+          reserveTokenWei: BigInt(Math.round(reserveToken * 10 ** decimals)).toString(),
+          reserveNativeWei: BigInt(Math.round(reserveNative * 1e18)).toString(),
+          feeBps: String(row?.feeBps ?? 30),
+          priceAsePerToken: asePerToken,
           price0Cumulative: '0',
           price1Cumulative: '0',
-          lastTs: row.updated_at ? String(Math.floor(row.updated_at / 1000)) : '0',
-          volume24hAse: Number.isFinite(vol24Num) && vol24Num > 0 ? vol24Num : 0,
-          tvlUsd,
-          updatedAt: row.updated_at || undefined,
+          lastTs: Number.isFinite(lastTrade) ? String(Math.floor(lastTrade / 1000)) : '0',
+          volume24hAse: volumeAse,
+          swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
         });
       }
-      return parsed;
-    } catch {
-      return [];
-    }
-  };
 
-  const fetchAurasIndexedPairs = async (): Promise<Record<string, unknown>[]> => {
-    try {
-      const res = await fetchWithTimeout(`${AURAS_INDEXER_FETCH_URL}/api/pairs`);
-      if (!res.ok) return [];
-      const data = await res.json();
-      return Array.isArray(data?.pairs) ? (data.pairs as Record<string, unknown>[]) : [];
-    } catch {
-      // The Auras indexer is best effort; on-chain seeds still cover the venue.
-      return [];
-    }
-  };
+      return pools.sort((a, b) => (b.volume24hAse || 0) - (a.volume24hAse || 0));
+    };
 
-  const aurasPairs = await fetchAurasIndexedPairs();
-
-  /**
-   * Every Auras pool the indexer knows about. The AsePad catalogue only lists
-   * AseDex pools, so without this Auras was capped at fifteen hard-coded ids
-   * and looked like it barely existed next to AseDex.
-   *
-   * Reserves are derived from the indexed TVL and price: the indexer reports
-   * TVL for both sides of the pool, and its price is quote-token per base-token,
-   * which converts back to ASE per token whichever way the pair is oriented.
-   */
-  const buildAurasIndexedPools = (
-    pairs: Record<string, unknown>[],
-    directory: Map<string, { symbol: string; name: string; decimals: number }>,
-  ): MarketPool[] => {
-    const nativeLower = NATIVE_TOKEN.toLowerCase();
-    const aurasLower = AURAS_AMM.toLowerCase();
-    const pools: MarketPool[] = [];
-
-    for (const row of pairs) {
-      if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
-      const id = String(row?.chainPoolId || '').trim();
-      if (!id) continue;
-      const t0 = String(row?.token0 || '').toLowerCase();
-      const t1 = String(row?.token1 || '').toLowerCase();
-      const nativeIsT1 = t1 === nativeLower;
-      if (!nativeIsT1 && t0 !== nativeLower) continue;
-
-      const priceQuotePerBase = Number(row?.price ?? 0);
-      const tvlNative = Number(row?.tvlQuote ?? 0);
-      if (!(priceQuotePerBase > 0) || !(tvlNative > 0)) continue;
-      const asePerToken = nativeIsT1 ? priceQuotePerBase : 1 / priceQuotePerBase;
-      if (!(asePerToken > 0) || !Number.isFinite(asePerToken)) continue;
-
-      const reserveNative = tvlNative / 2;
-      const reserveToken = reserveNative / asePerToken;
-      if (!(reserveNative > 0) || !(reserveToken > 0)) continue;
-
-      const tokenAddress = toHexAddress(String(nativeIsT1 ? row.token0 : row.token1));
-      const dirMeta = directory.get(tokenAddress.toLowerCase());
-      const symbolRaw = String((nativeIsT1 ? row.base : row.quote) || '').trim();
-      const symbol = dirMeta?.symbol || symbolRaw || `TKN-${tokenAddress.slice(2, 6).toUpperCase()}`;
-      const name = dirMeta?.name || symbol;
-      const decimals = dirMeta?.decimals ?? 18;
-
-      const volume24 = Number(row?.volume24 ?? 0);
-      const volumeAse =
-        Number.isFinite(volume24) && volume24 > 0
-          ? nativeIsT1
-            ? volume24
-            : volume24 * asePerToken
-          : 0;
-      const trades24 = Number(row?.trades24 ?? 0);
-      const lastTrade = row?.lastTradeAt ? Date.parse(String(row.lastTradeAt)) : NaN;
-
-      pools.push({
-        id,
-        venue: 'auras',
-        ammAddress: AURAS_AMM,
-        tokenAddress,
-        symbol,
-        name,
-        decimals,
-        reserveTokenWei: BigInt(Math.round(reserveToken * 10 ** decimals)).toString(),
-        reserveNativeWei: BigInt(Math.round(reserveNative * 1e18)).toString(),
-        feeBps: String(row?.feeBps ?? 30),
-        priceAsePerToken: asePerToken,
-        price0Cumulative: '0',
-        price1Cumulative: '0',
-        lastTs: Number.isFinite(lastTrade) ? String(Math.floor(lastTrade / 1000)) : '0',
-        volume24hAse: volumeAse,
-        swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
-      });
-    }
-
-    return pools.sort((a, b) => (b.volume24hAse || 0) - (a.volume24hAse || 0));
-  };
-
-  const fetchAurasIndexedVolumes = (
-    pairs: Record<string, unknown>[],
-  ): Map<string, { volume24hAse: number; swapCount?: number }> => {
-    const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
-    const aurasLower = AURAS_AMM.toLowerCase();
-    const nativeLower = NATIVE_TOKEN.toLowerCase();
-    for (const row of pairs) {
-      if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
-      const poolId = String(row?.chainPoolId || '').trim();
-      if (!poolId) continue;
-      const t0 = String(row?.token0 || '').toLowerCase();
-      const t1 = String(row?.token1 || '').toLowerCase();
-      const rawVol = Number(row?.volume24 ?? 0);
-      const rawPrice = Number(row?.price ?? 0);
-      let volume24hAse = 0;
-      if (t1 === nativeLower && Number.isFinite(rawVol) && rawVol > 0) {
-        volume24hAse = rawVol;
-      } else if (t0 === nativeLower && Number.isFinite(rawVol) && rawVol > 0 && rawPrice > 0) {
-        volume24hAse = rawVol / rawPrice;
+    const fetchAurasIndexedVolumes = (
+      pairs: Record<string, unknown>[],
+    ): Map<string, { volume24hAse: number; swapCount?: number }> => {
+      const map = new Map<string, { volume24hAse: number; swapCount?: number }>();
+      const aurasLower = AURAS_AMM.toLowerCase();
+      const nativeLower = NATIVE_TOKEN.toLowerCase();
+      for (const row of pairs) {
+        if (String(row?.amm || '').toLowerCase() !== aurasLower) continue;
+        const poolId = String(row?.chainPoolId || '').trim();
+        if (!poolId) continue;
+        const t0 = String(row?.token0 || '').toLowerCase();
+        const t1 = String(row?.token1 || '').toLowerCase();
+        const rawVol = Number(row?.volume24 ?? 0);
+        const rawPrice = Number(row?.price ?? 0);
+        let volume24hAse = 0;
+        if (t1 === nativeLower && Number.isFinite(rawVol) && rawVol > 0) {
+          volume24hAse = rawVol;
+        } else if (t0 === nativeLower && Number.isFinite(rawVol) && rawVol > 0 && rawPrice > 0) {
+          volume24hAse = rawVol / rawPrice;
+        }
+        const trades24 = Number(row?.trades24 ?? 0);
+        map.set(poolId, {
+          volume24hAse,
+          swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
+        } as unknown as { volume24hAse: number; swapCount?: number });
       }
-      const trades24 = Number(row?.trades24 ?? 0);
-      map.set(poolId, {
-        volume24hAse,
-        swapCount: Number.isFinite(trades24) && trades24 > 0 ? String(trades24) : undefined,
-      } as unknown as { volume24hAse: number; swapCount?: number });
+      return map;
+    };
+
+    const aurasIndexedPools = buildAurasIndexedPools(aurasPairs, directory);
+
+    const aurasIds = Array.from(
+      new Set([...aurasSeedIds, ...aurasIndexedPools.slice(0, 12).map((p) => p.id)]),
+    );
+
+    const loadPoolsInChunks = async (
+      venue: VenueId,
+      ids: string[],
+      size = 12,
+    ): Promise<(MarketPool | null)[]> => {
+      const result: (MarketPool | null)[] = [];
+      for (let i = 0; i < ids.length; i += size) {
+        const chunk = await Promise.all(
+          ids.slice(i, i + size).map((id) => loadPoolOnChain(venue, id, directory)),
+        );
+        result.push(...chunk);
+      }
+      return result;
+    };
+
+    const [aurasPools, seedAsedexPools, indexedTopPools] = await Promise.all([
+      loadPoolsInChunks('auras', aurasIds),
+      Promise.all(asedexSeedIds.map((id) => loadPoolOnChain('asedex', id, directory))),
+      fetchTopTradedIndexedPools(directory),
+    ]);
+
+    const aurasVolumes = fetchAurasIndexedVolumes(aurasPairs);
+    const poolMap = new Map<string, MarketPool>();
+
+    for (const p of indexedTopPools) {
+      poolMap.set(`${p.venue}:${p.id}`, p);
     }
-    return map;
-  };
 
-  const aurasIndexedPools = buildAurasIndexedPools(aurasPairs, directory);
-
-  // On-chain reads give exact reserves, but they cost one call per pool, so they
-  // only refresh the busiest Auras pools plus the original low ids.
-  const aurasIds = Array.from(
-    new Set([...aurasSeedIds, ...aurasIndexedPools.slice(0, 12).map((p) => p.id)]),
-  );
-
-  const loadPoolsInChunks = async (
-    venue: VenueId,
-    ids: string[],
-    size = 6,
-  ): Promise<(MarketPool | null)[]> => {
-    const result: (MarketPool | null)[] = [];
-    for (let i = 0; i < ids.length; i += size) {
-      const chunk = await Promise.all(ids.slice(i, i + size).map((id) => loadPoolOnChain(venue, id)));
-      result.push(...chunk);
+    for (const p of aurasIndexedPools) {
+      poolMap.set(`${p.venue}:${p.id}`, p);
     }
-    return result;
-  };
 
-  const [aurasPools, seedAsedexPools, indexedTopPools] = await Promise.all([
-    loadPoolsInChunks('auras', aurasIds),
-    Promise.all(asedexSeedIds.map((id) => loadPoolOnChain('asedex', id))),
-    fetchTopTradedIndexedPools(),
-  ]);
-
-  const aurasVolumes = fetchAurasIndexedVolumes(aurasPairs);
-
-  const poolMap = new Map<string, MarketPool>();
-
-  // Put indexed top-traded pools first (carry real 24h ASE volume & TVL)
-  for (const p of indexedTopPools) {
-    poolMap.set(`${p.venue}:${p.id}`, p);
-  }
-
-  // Seed every indexed Auras pool; on-chain reads below override the derived
-  // reserves for the ones that were refreshed.
-  for (const p of aurasIndexedPools) {
-    poolMap.set(`${p.venue}:${p.id}`, p);
-  }
-
-  // Merge on-chain pools (Auras seeds and AseDex seed), preserving volume24hAse/tvlUsd if indexed
-  for (const p of [...aurasPools, ...seedAsedexPools]) {
-    if (!p) continue;
-    const key = `${p.venue}:${p.id}`;
-    const existing = poolMap.get(key);
-    const aurasMeta = p.venue === 'auras' ? aurasVolumes.get(p.id) : undefined;
-    if (existing) {
-      poolMap.set(key, {
-        ...p,
-        volume24hAse: existing.volume24hAse ?? aurasMeta?.volume24hAse ?? p.volume24hAse,
-        swapCount: existing.swapCount ?? (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
-        tvlUsd: existing.tvlUsd ?? p.tvlUsd,
-        updatedAt: existing.updatedAt ?? p.updatedAt,
-      });
-    } else {
-      poolMap.set(key, {
-        ...p,
-        volume24hAse: aurasMeta?.volume24hAse ?? p.volume24hAse,
-        swapCount: (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
-      });
+    for (const p of [...aurasPools, ...seedAsedexPools]) {
+      if (!p) continue;
+      const key = `${p.venue}:${p.id}`;
+      const existing = poolMap.get(key);
+      const aurasMeta = p.venue === 'auras' ? aurasVolumes.get(p.id) : undefined;
+      if (existing) {
+        poolMap.set(key, {
+          ...p,
+          volume24hAse: existing.volume24hAse ?? aurasMeta?.volume24hAse ?? p.volume24hAse,
+          swapCount: existing.swapCount ?? (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
+          tvlUsd: existing.tvlUsd ?? p.tvlUsd,
+          updatedAt: existing.updatedAt ?? p.updatedAt,
+        });
+      } else {
+        poolMap.set(key, {
+          ...p,
+          volume24hAse: aurasMeta?.volume24hAse ?? p.volume24hAse,
+          swapCount: (aurasMeta?.swapCount as string | undefined) ?? p.swapCount,
+        });
+      }
     }
-  }
 
-  const combined = Array.from(poolMap.values());
+    const combined = Array.from(poolMap.values());
 
-  // Default sort: Most Traded (highest 24h ASE volume first), then ASE liquidity descending
-  combined.sort((a, b) => {
-    const volA = a.volume24hAse || 0;
-    const volB = b.volume24hAse || 0;
-    if (Math.abs(volB - volA) > 0.0001) return volB - volA;
-    const diff = BigInt(b.reserveNativeWei) - BigInt(a.reserveNativeWei);
-    return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+    combined.sort((a, b) => {
+      const volA = a.volume24hAse || 0;
+      const volB = b.volume24hAse || 0;
+      if (Math.abs(volB - volA) > 0.0001) return volB - volA;
+      const diff = BigInt(b.reserveNativeWei) - BigInt(a.reserveNativeWei);
+      return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+    });
+
+    if (combined.length > 0) {
+      cachedLivePools = { at: Date.now(), value: combined };
+      writeStoredPools(combined);
+    }
+
+    return combined;
+  })().finally(() => {
+    livePoolsInFlight = null;
   });
 
-  return combined;
+  return livePoolsInFlight;
 }
 
+const candlesCache = new Map<string, { at: number; value: CandleBar[] }>();
+const candlesInFlight = new Map<string, Promise<CandleBar[]>>();
+
 export async function fetchPoolCandles(ammAddress: string, poolId: string): Promise<CandleBar[]> {
-  try {
-    const isAuras = toHexAddress(ammAddress).toLowerCase() === AURAS_AMM.toLowerCase();
-    const url = isAuras
-      ? `${AURAS_INDEXER_FETCH_URL}/api/candles?pool=${encodeURIComponent(`auras2-${poolId}`)}&interval=3600&from=${Math.floor(Date.now() / 1000) - 30 * 86400}`
-      : `${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(`${toHexAddress(ammAddress)}:${poolId}`)}`;
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) return [];
-    const data = await res.json();
-    const list = Array.isArray(data?.candles) ? data.candles : [];
-    return list
-      .map((c: Record<string, unknown>) => ({
-        time: Number(c.time || 0),
-        open: Number(c.open || 0),
-        high: Number(c.high || 0),
-        low: Number(c.low || 0),
-        close: Number(c.close || 0),
-        volume: Number(c.volume || 0),
-        trades: Number(c.trades || 0),
-      }))
-      .filter((c: CandleBar) => c.time > 0 && c.close > 0)
-      .sort((a: CandleBar, b: CandleBar) => a.time - b.time);
-  } catch {
-    return [];
-  }
+  const cacheKey = `${toHexAddress(ammAddress)}:${poolId}`;
+  const cached = candlesCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 12_000) return cached.value;
+
+  const existing = candlesInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const work = (async () => {
+    try {
+      const isAuras = toHexAddress(ammAddress).toLowerCase() === AURAS_AMM.toLowerCase();
+      const url = isAuras
+        ? `${AURAS_INDEXER_FETCH_URL}/api/candles?pool=${encodeURIComponent(`auras2-${poolId}`)}&interval=3600&from=${Math.floor(Date.now() / 1000) - 30 * 86400}`
+        : `${ASEPAD_FETCH_URL}/api/candles?pool=${encodeURIComponent(`${toHexAddress(ammAddress)}:${poolId}`)}`;
+      const res = await fetchWithTimeout(url);
+      if (!res.ok) return cached?.value ?? [];
+      const data = await res.json();
+      const list = Array.isArray(data?.candles) ? data.candles : [];
+      const bars = list
+        .map((c: Record<string, unknown>) => ({
+          time: Number(c.time || 0),
+          open: Number(c.open || 0),
+          high: Number(c.high || 0),
+          low: Number(c.low || 0),
+          close: Number(c.close || 0),
+          volume: Number(c.volume || 0),
+          trades: Number(c.trades || 0),
+        }))
+        .filter((c: CandleBar) => c.time > 0 && c.close > 0)
+        .sort((a: CandleBar, b: CandleBar) => a.time - b.time);
+      if (bars.length > 0) candlesCache.set(cacheKey, { at: Date.now(), value: bars });
+      return bars;
+    } catch {
+      return cached?.value ?? [];
+    } finally {
+      candlesInFlight.delete(cacheKey);
+    }
+  })();
+
+  candlesInFlight.set(cacheKey, work);
+  return work;
 }
 
 export async function fetchPoolTrades(

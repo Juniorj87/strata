@@ -11,22 +11,65 @@ import { fetchTokenBalance, toHexAddress } from './asentum';
  */
 
 const CACHE_TTL_MS = 30_000;
-const BATCH_SIZE = 6;
+const BATCH_SIZE = 12;
 
 export type TokenBalances = Map<string, bigint>;
 
 const balanceCache = new Map<string, { balance: bigint; at: number }>();
+const balanceInFlight = new Map<string, Promise<bigint>>();
+
+function readCachedBalances(tokens: string[], ownerAddress: string): TokenBalances {
+  const next: TokenBalances = new Map();
+  const now = Date.now();
+  for (const token of tokens) {
+    const cached = balanceCache.get(`${ownerAddress}:${token}`);
+    if (cached && now - cached.at < CACHE_TTL_MS && cached.balance > 0n) {
+      next.set(token, cached.balance);
+    }
+  }
+  return next;
+}
+
+function fetchBalanceDeduped(token: string, ownerAddress: string): Promise<bigint> {
+  const cacheKey = `${ownerAddress}:${token}`;
+  const cached = balanceCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return Promise.resolve(cached.balance);
+  }
+  const existing = balanceInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const work = (async () => {
+    let balance = 0n;
+    try {
+      balance = await fetchTokenBalance(token, ownerAddress);
+    } catch {
+      balance = 0n;
+    }
+    balanceCache.set(cacheKey, { balance, at: Date.now() });
+    return balance;
+  })().finally(() => {
+    balanceInFlight.delete(cacheKey);
+  });
+
+  balanceInFlight.set(cacheKey, work);
+  return work;
+}
 
 export function useWalletTokenBalances(
   tokenAddresses: string[],
   ownerAddress: string | null,
 ): TokenBalances {
-  const [balances, setBalances] = useState<TokenBalances>(() => new Map());
   const key = tokenAddresses
     .map((token) => toHexAddress(token))
     .filter(Boolean)
     .sort()
     .join(',');
+
+  const [balances, setBalances] = useState<TokenBalances>(() => {
+    if (!ownerAddress || !key) return new Map();
+    return readCachedBalances(Array.from(new Set(key.split(','))), ownerAddress);
+  });
 
   useEffect(() => {
     if (!ownerAddress || !key) {
@@ -37,32 +80,34 @@ export function useWalletTokenBalances(
     const tokens = Array.from(new Set(key.split(',')));
     let active = true;
 
+    const seeded = readCachedBalances(tokens, ownerAddress);
+    if (seeded.size > 0) {
+      setBalances(seeded);
+    }
+
     (async () => {
-      const next: TokenBalances = new Map();
+      const next: TokenBalances = new Map(seeded);
       for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
         const batch = tokens.slice(i, i + BATCH_SIZE);
         const results = await Promise.all(
-          batch.map(async (token) => {
-            const cacheKey = `${ownerAddress}:${token}`;
-            const cached = balanceCache.get(cacheKey);
-            if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.balance;
-            let balance = 0n;
-            try {
-              balance = await fetchTokenBalance(token, ownerAddress);
-            } catch {
-              // A token whose contract does not answer is simply not held.
-              balance = 0n;
-            }
-            balanceCache.set(cacheKey, { balance, at: Date.now() });
-            return balance;
-          }),
+          batch.map((token) => fetchBalanceDeduped(token, ownerAddress)),
         );
         if (!active) return;
+        let changed = false;
         batch.forEach((token, idx) => {
-          if (results[idx] > 0n) next.set(token, results[idx]);
+          if (results[idx] > 0n) {
+            if (next.get(token) !== results[idx]) changed = true;
+            next.set(token, results[idx]);
+          } else if (next.has(token)) {
+            next.delete(token);
+            changed = true;
+          }
         });
+        if (changed) {
+          setBalances(new Map(next));
+        }
       }
-      if (active) setBalances(next);
+      if (active) setBalances(new Map(next));
     })();
 
     return () => {

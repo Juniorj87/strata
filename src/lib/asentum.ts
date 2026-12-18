@@ -239,6 +239,35 @@ export async function withDeadline<T>(work: Promise<T>, ms: number, fallback: T)
   }
 }
 
+const RPC_MAX_CONCURRENT = 8;
+let rpcActive = 0;
+const rpcQueue: Array<() => void> = [];
+const viewInFlight = new Map<string, Promise<unknown>>();
+
+async function scheduleRpc<T>(fn: () => Promise<T>): Promise<T> {
+  if (rpcActive >= RPC_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => rpcQueue.push(resolve));
+  }
+  rpcActive++;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const is429 = msg.includes('429') || msg.includes('RATE_LIMITED') || msg.includes('slow down');
+        if (!is429 || attempt === 2) throw err;
+        await new Promise<void>((resolve) => setTimeout(resolve, 600 + attempt * 400));
+      }
+    }
+    throw new Error('unreachable');
+  } finally {
+    rpcActive--;
+    const next = rpcQueue.shift();
+    if (next) next();
+  }
+}
+
 export async function viewContract<T = unknown>(
   contract: string,
   method: string,
@@ -246,45 +275,58 @@ export async function viewContract<T = unknown>(
   rpcUrl?: string,
 ): Promise<T> {
   const url = rpcUrl || getConfiguredRpcUrl();
+  const hexContract = toHexAddress(contract);
   const hexArgs = ase1ArgsToHex(args).map((a) => (typeof a === 'string' ? a : JSON.stringify(a)));
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  let res: Response;
-  try {
-    res = await fetch(`${url}/view`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contract: toHexAddress(contract),
-        method,
-        args: hexArgs,
-      }),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    throw new Error(
-      err instanceof Error && err.name === 'AbortError'
-        ? `The Asentum node did not answer ${method} in time.`
-        : `The Asentum node could not be reached for ${method}.`,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-  if (!res.ok) {
-    throw new Error(`RPC view error (${res.status})`);
-  }
-  const data = await res.json();
-  if (!data.ok) {
-    throw new Error(data.reason || `View call ${method} failed`);
-  }
-  if (typeof data.returnValue === 'string') {
+  const dedupKey = `${url}|${hexContract}|${method}|${hexArgs.join(',')}`;
+
+  const existing = viewInFlight.get(dedupKey);
+  if (existing) return existing as Promise<T>;
+
+  const work = scheduleRpc(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let res: Response;
     try {
-      return JSON.parse(data.returnValue) as T;
-    } catch {
-      return data.returnValue as T;
+      res = await fetch(`${url}/view`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contract: hexContract,
+          method,
+          args: hexArgs,
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      throw new Error(
+        err instanceof Error && err.name === 'AbortError'
+          ? `The Asentum node did not answer ${method} in time.`
+          : `The Asentum node could not be reached for ${method}.`,
+      );
+    } finally {
+      clearTimeout(timer);
     }
-  }
-  return data.returnValue as T;
+    if (!res.ok) {
+      throw new Error(`RPC view error (${res.status})`);
+    }
+    const data = await res.json();
+    if (!data.ok) {
+      throw new Error(data.reason || `View call ${method} failed`);
+    }
+    if (typeof data.returnValue === 'string') {
+      try {
+        return JSON.parse(data.returnValue) as T;
+      } catch {
+        return data.returnValue as T;
+      }
+    }
+    return data.returnValue as T;
+  }).finally(() => {
+    viewInFlight.delete(dedupKey);
+  });
+
+  viewInFlight.set(dedupKey, work);
+  return work;
 }
 
 export async function fetchHeads(rpcUrl?: string): Promise<Heads> {
@@ -507,25 +549,44 @@ function explorerApiBase(): string {
   return `${EXPLORER_URL}/api`;
 }
 
+const recentContractsCache = new Map<string, { at: number; value: IndexedContractRow[] }>();
+const recentContractsInFlight = new Map<string, Promise<IndexedContractRow[]>>();
+
 export async function fetchRecentContracts(limit = 300, offset = 0): Promise<IndexedContractRow[]> {
   if (Date.now() < explorerDownUntil) return [];
-  try {
-    const res = await withTimeout(
-      fetch(`${explorerApiBase()}/indexer/contracts?limit=${limit}&offset=${offset}`),
-      3500,
-      'contracts index',
-    );
-    if (!res.ok) {
-      if (res.status >= 500) explorerDownUntil = Date.now() + 60_000;
-      return [];
+  const key = `${limit}:${offset}`;
+  const cached = recentContractsCache.get(key);
+  if (cached && Date.now() - cached.at < 30_000) return cached.value;
+
+  const existing = recentContractsInFlight.get(key);
+  if (existing) return existing;
+
+  const work = (async () => {
+    try {
+      const res = await withTimeout(
+        fetch(`${explorerApiBase()}/indexer/contracts?limit=${limit}&offset=${offset}`),
+        3500,
+        'contracts index',
+      );
+      if (!res.ok) {
+        if (res.status >= 500) explorerDownUntil = Date.now() + 60_000;
+        return cached?.value ?? [];
+      }
+      const data = await res.json();
+      const list: IndexedContractRow[] = Array.isArray(data?.contracts) ? data.contracts : [];
+      const sorted = [...list].sort((a, b) => Number(b.deployBlock || 0) - Number(a.deployBlock || 0));
+      recentContractsCache.set(key, { at: Date.now(), value: sorted });
+      return sorted;
+    } catch {
+      explorerDownUntil = Date.now() + 60_000;
+      return cached?.value ?? [];
+    } finally {
+      recentContractsInFlight.delete(key);
     }
-    const data = await res.json();
-    const list: IndexedContractRow[] = Array.isArray(data?.contracts) ? data.contracts : [];
-    return [...list].sort((a, b) => Number(b.deployBlock || 0) - Number(a.deployBlock || 0));
-  } catch {
-    explorerDownUntil = Date.now() + 60_000;
-    return [];
-  }
+  })();
+
+  recentContractsInFlight.set(key, work);
+  return work;
 }
 
 export async function fetchAddressTxs(address: string, size = 80): Promise<IndexedTxRow[]> {

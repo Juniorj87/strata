@@ -86,21 +86,28 @@ function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; gros
   return { fills, grossAseWei };
 }
 
-let cachedLeaderboard: { at: number; value: LeaderboardSnapshot } | null = null;
+let cachedLeaderboard: { key: string; at: number; value: LeaderboardSnapshot } | null = null;
+const leaderboardInFlight = new Map<string, Promise<LeaderboardSnapshot>>();
 const LEADERBOARD_CACHE_TTL_MS = 45_000;
 
 export async function loadLeaderboard(
   extraAddresses: string[] = [],
   forceRefresh = false,
 ): Promise<LeaderboardSnapshot> {
+  const cacheKey = extraAddresses.map((a) => toHexAddress(a)).filter(Boolean).sort().join(',');
   if (
     !forceRefresh &&
     cachedLeaderboard &&
-    Date.now() - cachedLeaderboard.at < LEADERBOARD_CACHE_TTL_MS &&
-    extraAddresses.length === 0
+    cachedLeaderboard.key === cacheKey &&
+    Date.now() - cachedLeaderboard.at < LEADERBOARD_CACHE_TTL_MS
   ) {
     return cachedLeaderboard.value;
   }
+
+  const existing = !forceRefresh ? leaderboardInFlight.get(cacheKey) : undefined;
+  if (existing) return existing;
+
+  const work = (async () => {
 
   const [heads, recent] = await Promise.all([
     fetchHeads(),
@@ -246,6 +253,12 @@ export async function loadLeaderboard(
     skippedUnverified,
     loadedAt: Date.now(),
   };
-  cachedLeaderboard = { at: Date.now(), value: snapshot };
+  cachedLeaderboard = { key: cacheKey, at: Date.now(), value: snapshot };
   return snapshot;
+  })().finally(() => {
+    leaderboardInFlight.delete(cacheKey);
+  });
+
+  leaderboardInFlight.set(cacheKey, work);
+  return work;
 }

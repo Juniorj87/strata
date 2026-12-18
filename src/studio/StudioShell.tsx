@@ -17,6 +17,7 @@ import { useWallet } from '../context/WalletContext';
 import { useTheme } from '../context/ThemeContext';
 import { shortAddress } from '../lib/asentum';
 import { isAppSubdomain, MAIN_SITE_URL } from '../lib/domains';
+import { fetchLivePools, fetchVenueStats } from '../lib/venues';
 
 const WORKSPACE_TABS = [
   { to: '/app', label: 'Bots', end: true },
@@ -50,6 +51,13 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
     const onOpenAi = () => setAiOpen(true);
     window.addEventListener('strata:open-ai', onOpenAi);
     return () => window.removeEventListener('strata:open-ai', onOpenAi);
+  }, []);
+
+  // Pre-warm live pools and venue stats once when entering the studio so
+  // switching between Bots, Markets, Charts, Swap, and Limit Orders is instant.
+  useEffect(() => {
+    void fetchLivePools().catch(() => {});
+    void fetchVenueStats().catch(() => {});
   }, []);
 
   useEffect(() => {
