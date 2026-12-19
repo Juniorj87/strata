@@ -244,8 +244,30 @@ export function ComposePage() {
   const pendingAiParamsRef = React.useRef<Record<string, string> | null>(null);
   const pendingAiEscrowRef = React.useRef<string | null>(null);
 
+  // Copy Bots links carry settings in the query string: strategy, pool,
+  // parameter keys, gas and the source bot address ("from").
+  const initialCopyParams = React.useMemo(() => {
+    if (!searchParams.get('from')) return null;
+    const vals: Record<string, string> = {};
+    for (const p of strategy.params) {
+      const v = searchParams.get(p.key);
+      if (v && v.trim()) vals[p.key] = v.trim();
+    }
+    return Object.keys(vals).length ? vals : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const initialCopyGas = React.useMemo(() => {
+    const g = searchParams.get('gas');
+    return g && Number.isFinite(Number(g)) && Number(g) > 0 ? g : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const pendingCopyParamsRef = React.useRef<Record<string, string> | null>(initialCopyParams);
+  const pendingCopyEscrowRef = React.useRef<string | null>(initialCopyGas);
+  const [copiedFrom, setCopiedFrom] = useState(searchParams.get('from') || '');
+
   const applyAiDraft = React.useCallback(
     (suggestion: AiStrategySuggestion) => {
+      setCopiedFrom('');
       if (suggestion.poolKey) {
         setSelectedPoolKey(suggestion.poolKey);
       }
@@ -285,6 +307,13 @@ export function ComposePage() {
     if (pendingAiParamsRef.current) {
       setParamValues(pendingAiParamsRef.current);
       pendingAiParamsRef.current = null;
+    } else if (pendingCopyParamsRef.current) {
+      const defaults: Record<string, string> = {};
+      for (const p of strategy.params) {
+        defaults[p.key] = p.defaultValue;
+      }
+      setParamValues({ ...defaults, ...pendingCopyParamsRef.current });
+      pendingCopyParamsRef.current = null;
     } else {
       const defaults: Record<string, string> = {};
       for (const p of strategy.params) {
@@ -295,6 +324,9 @@ export function ComposePage() {
     if (pendingAiEscrowRef.current) {
       setGasEscrowAse(pendingAiEscrowRef.current);
       pendingAiEscrowRef.current = null;
+    } else if (pendingCopyEscrowRef.current) {
+      setGasEscrowAse(pendingCopyEscrowRef.current);
+      pendingCopyEscrowRef.current = null;
     } else {
       setGasEscrowAse(strategy.defaultEscrowAse);
     }
@@ -412,7 +444,11 @@ export function ComposePage() {
 
   const handleSelectStrategy = (id: string) => {
     setStrategyId(id);
+    setCopiedFrom('');
     const nextParams = new URLSearchParams(searchParams);
+    for (const key of Array.from(nextParams.keys())) {
+      if (key !== 'strategy' && key !== 'pool') nextParams.delete(key);
+    }
     nextParams.set('strategy', id);
     setSearchParams(nextParams, { replace: true });
   };
@@ -684,6 +720,27 @@ export function ComposePage() {
         {aiDraftNote && <p className="text-xs text-[#18794E] dark:text-emerald-400">{aiDraftNote}</p>}
         {aiDraftError && <p className="text-xs text-[#C22727] dark:text-red-400">{aiDraftError}</p>}
       </form>
+
+      {copiedFrom && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-[#18794E]/30 bg-[#18794E]/10 px-4 py-3 text-xs text-[#18794E] dark:text-emerald-400">
+          <span>
+            Copied settings from{' '}
+            <Link
+              to={`/app/strategy/${copiedFrom}`}
+              className="font-mono underline hover:no-underline"
+            >
+              {shortAddress(copiedFrom)}
+            </Link>
+            . Pool price and balance checks use current live values.
+          </span>
+          <Link
+            to="/app/copy-bots"
+            className="font-medium underline hover:no-underline whitespace-nowrap"
+          >
+            All profitable bots
+          </Link>
+        </div>
+      )}
 
       {/* Strategy Selector Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-3">

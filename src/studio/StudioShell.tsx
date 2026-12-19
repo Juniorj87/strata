@@ -22,13 +22,14 @@ import { fetchLivePools, fetchVenueStats } from '../lib/venues';
 const WORKSPACE_TABS = [
   { to: '/app', label: 'Bots', end: true },
   { to: '/app/active', label: 'Active', end: false },
-  { to: '/app/charts', label: 'Charts', end: false },
+  { to: '/app/copy-bots', label: 'Copy Bots', end: false },
   { to: '/app/markets', label: 'Markets', end: false },
   { to: '/app/swap', label: 'Swap', end: false },
   { to: '/app/activity', label: 'History', end: false },
 ];
 
 const MORE_ITEMS = [
+  { to: '/app/charts', label: 'Charts' },
   { to: '/app/limit-orders', label: 'Limit Orders' },
   { to: '/app/create-token', label: 'Create Token' },
   { to: '/app/analytics', label: 'Capital Analytics' },
