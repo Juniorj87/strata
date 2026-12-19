@@ -173,7 +173,7 @@ Token & Pool Metrics Analysis Rules:
   "entryNote": "Short entry timing & sizing note",
   "horizon": "7 days",
   "paramValues": { "deviationPct": "3", "buySizeAse": "2", "totalBudgetAse": "20", "intervalSec": "3600" },
-  "gasEscrowAse": "0.15",
+  "gasEscrowAse": "0.5",
   "rationale": "1-2 sentence summary"
 }
 \`\`\`
@@ -505,7 +505,7 @@ export function recommendBotForToken(
           takeProfitPct: '25',
           maxDrawdownPct: '12',
         },
-        gasEscrowAse: '0.2',
+        gasEscrowAse: '0.5',
         rationale: `Risk-Managed Exit protects ${metrics.symbol} against sudden pullbacks while capturing +25% upside across 3–10 days.`,
       };
     }
@@ -520,7 +520,7 @@ export function recommendBotForToken(
         notionalToken: String(safeTokenLeg * 6),
         slices: '6',
       },
-      gasEscrowAse: '0.15',
+      gasEscrowAse: '0.5',
       rationale: `TWAP Exit spreads the sell across 6 timed slices (30 min total) to avoid moving the ${metrics.reserveAse} ASE pool.`,
     };
   }
@@ -539,7 +539,7 @@ export function recommendBotForToken(
         buySizeAse: String(legAse),
         sellSizeToken: String(safeTokenLeg),
       },
-      gasEscrowAse: '0.25',
+      gasEscrowAse: '0.5',
       rationale: `${metrics.symbol} shows active turnover (${metrics.turnoverRatio}x reserve). A 4-level Grid captures spread over 7–21 days.`,
     };
   }
@@ -562,7 +562,7 @@ export function recommendBotForToken(
         totalBudgetAse: String(totalBudget),
         intervalSec: '3600',
       },
-      gasEscrowAse: '0.15',
+      gasEscrowAse: '0.5',
       rationale: `Mean Reversion avoids buying local tops and accumulates ${metrics.symbol} automatically on -${dev}% dips over 5–14 days.`,
     };
   }

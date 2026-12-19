@@ -89,7 +89,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Executes atomic ASE-to-token swaps on your selected venue with a 2% slippage guard. Unused funds can be withdrawn after stopping.',
     minEscrowAse: '0.01',
-    defaultEscrowAse: '0.2',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 3600,
     params: [
       {
@@ -140,7 +140,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Requires both ASE capital for buy levels and token inventory for sell levels. First check runs 5 minutes after activation so you can complete token funding.',
     minEscrowAse: '0.02',
-    defaultEscrowAse: '0.35',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 60,
     params: [
       {
@@ -198,7 +198,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Executes one slice every 300 seconds until all slices complete, then automatically stops its schedule.',
     minEscrowAse: '0.01',
-    defaultEscrowAse: '0.2',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 300,
     params: [
       {
@@ -235,7 +235,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Monitors cumulative pool price on each interval. First two runs establish a baseline before evaluating momentum.',
     minEscrowAse: '0.02',
-    defaultEscrowAse: '0.25',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 300,
     params: [
       {
@@ -296,7 +296,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Uses ASE capital funded at initialization. Updates its rolling reference gently on every scheduled check.',
     minEscrowAse: '0.02',
-    defaultEscrowAse: '0.25',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 300,
     params: [
       {
@@ -357,7 +357,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Scheduled price trigger checked on-chain (not a resting order-book order). Stops immediately after filling.',
     minEscrowAse: '0.01',
-    defaultEscrowAse: '0.2',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 60,
     params: [
       {
@@ -407,7 +407,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Spot sell-only protection contract. Evaluates stop-loss, take-profit, and peak-to-trough drawdown on each scheduled check.',
     minEscrowAse: '0.02',
-    defaultEscrowAse: '0.25',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 300,
     params: [
       {
@@ -477,7 +477,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Scheduled price ladder checked on-chain. Requires token inventory funded to the deployed contract.',
     minEscrowAse: '0.02',
-    defaultEscrowAse: '0.25',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 60,
     params: [
       {
@@ -525,7 +525,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Requires only Cron gas escrow in ASE. Does not hold tokens or execute swaps.',
     minEscrowAse: '0.01',
-    defaultEscrowAse: '0.15',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 60,
     params: [
       {
@@ -565,7 +565,7 @@ export const STRATEGIES: StrategyDefinition[] = [
     executionNote:
       'Opens the Developer Center contract editor with syntax checks, BLAKE3 hashing, and direct deployment.',
     minEscrowAse: '0.01',
-    defaultEscrowAse: '0.2',
+    defaultEscrowAse: '0.5',
     defaultIntervalSec: 300,
     params: [],
   },
