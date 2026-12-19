@@ -177,7 +177,8 @@ function computeSpotPrice(reserveTokenWei: string, reserveNativeWei: string, dec
 }
 
 const TOKEN_META_STORAGE_KEY = 'strata.tokenMeta.v1';
-const POOLS_STORAGE_KEY = 'strata.livePools.v1';
+const POOLS_STORAGE_KEY = 'strata.livePools.v2';
+const MAX_ACTIVE_POOLS = 50;
 const POOLS_FRESH_TTL_MS = 25_000;
 const POOLS_STALE_MAX_MS = 10 * 60_000;
 const DIRECTORY_TTL_MS = 120_000;
@@ -453,7 +454,7 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
       directory: Map<string, { symbol: string; name: string; decimals: number }>,
     ): Promise<MarketPool[]> => {
       try {
-        const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=150`);
+        const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=80`);
         if (!res.ok) return [];
         const data = await res.json();
         const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
@@ -650,9 +651,10 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
 
     const aurasIndexedPools = buildAurasIndexedPools(aurasPairs, directory);
 
-    const aurasIds = Array.from(
-      new Set([...aurasSeedIds, ...aurasIndexedPools.slice(0, 12).map((p) => p.id)]),
-    );
+    const aurasIds =
+      aurasIndexedPools.length > 0
+        ? aurasIndexedPools.slice(0, 10).map((p) => p.id)
+        : aurasSeedIds;
 
     const loadPoolsInChunks = async (
       venue: VenueId,
@@ -708,15 +710,29 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
       }
     }
 
-    const combined = Array.from(poolMap.values());
+    const allPools = Array.from(poolMap.values());
 
-    combined.sort((a, b) => {
+    allPools.sort((a, b) => {
       const volA = a.volume24hAse || 0;
       const volB = b.volume24hAse || 0;
       if (Math.abs(volB - volA) > 0.0001) return volB - volA;
       const diff = BigInt(b.reserveNativeWei) - BigInt(a.reserveNativeWei);
       return diff > 0n ? 1 : diff < 0n ? -1 : 0;
     });
+
+    // Drop spam/untraded pools (0 volume or dust liquidity) so pickers and
+    // wallet balance checks only touch actively traded markets.
+    const activePools = allPools.filter((p) => {
+      if (KNOWN_TESTNET_TOKENS.has(p.tokenAddress.toLowerCase())) return true;
+      const reserveAse = Number(BigInt(p.reserveNativeWei)) / 1e18;
+      const vol24 = p.volume24hAse || 0;
+      return vol24 >= 1 && reserveAse >= 10;
+    });
+
+    const combined = (activePools.length > 0 ? activePools : allPools.slice(0, 25)).slice(
+      0,
+      MAX_ACTIVE_POOLS,
+    );
 
     if (combined.length > 0) {
       cachedLivePools = { at: Date.now(), value: combined };

@@ -201,7 +201,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           if (cancelled) return;
           const batch = candidates.slice(i, i + 4);
           const results = await Promise.allSettled(
-            batch.map((t) => inspectOnChainStrategy(t.contract_created!)),
+            batch.map((t) =>
+              inspectOnChainStrategy(t.contract_created!, { includeEvents: false, includeSource: false }),
+            ),
           );
           results.forEach((res, idx) => {
             if (res.status !== 'fulfilled') return;

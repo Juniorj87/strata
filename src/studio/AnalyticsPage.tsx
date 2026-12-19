@@ -61,7 +61,11 @@ export function AnalyticsPage() {
         fetchLivePools(),
         fetchVenueStats(),
         strategies.length > 0
-          ? Promise.allSettled(strategies.map((s) => inspectOnChainStrategy(s.address)))
+          ? Promise.allSettled(
+              strategies.map((s) =>
+                inspectOnChainStrategy(s.address, { includeEvents: false, includeSource: false }),
+              ),
+            )
           : Promise.resolve([]),
       ]);
 

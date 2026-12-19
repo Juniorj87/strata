@@ -1,26 +1,35 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { WalletProvider } from './context/WalletContext';
 import { SiteShell } from './site/SiteShell';
-import { LandingPage } from './site/LandingPage';
-import { HowToPage } from './site/HowToPage';
-import { GuideContent } from './site/GuidePage';
 import { StudioShell } from './studio/StudioShell';
-import { ComposePage } from './studio/ComposePage';
-import { ActiveStrategiesPage } from './studio/ActiveStrategiesPage';
-import { StrategyDetailPage } from './studio/StrategyDetailPage';
-import { MarketsPage } from './studio/MarketsPage';
-import { ScreenerPage } from './studio/ScreenerPage';
-import { SwapPage } from './studio/SwapPage';
-import { LimitOrdersPage } from './studio/LimitOrdersPage';
-import { CreateTokenPage } from './studio/CreateTokenPage';
-import { HistoryPage } from './studio/HistoryPage';
-import { AnalyticsPage } from './studio/AnalyticsPage';
-import { LeaderboardPage } from './studio/LeaderboardPage';
-import { CodeStudioPage } from './studio/CodeStudioPage';
-import { SettingsPage } from './studio/SettingsPage';
 import { isAppSubdomain } from './lib/domains';
+
+const LandingPage = lazy(() => import('./site/LandingPage').then((m) => ({ default: m.LandingPage })));
+const HowToPage = lazy(() => import('./site/HowToPage').then((m) => ({ default: m.HowToPage })));
+const GuideContent = lazy(() => import('./site/GuidePage').then((m) => ({ default: m.GuideContent })));
+const ComposePage = lazy(() => import('./studio/ComposePage').then((m) => ({ default: m.ComposePage })));
+const ActiveStrategiesPage = lazy(() => import('./studio/ActiveStrategiesPage').then((m) => ({ default: m.ActiveStrategiesPage })));
+const StrategyDetailPage = lazy(() => import('./studio/StrategyDetailPage').then((m) => ({ default: m.StrategyDetailPage })));
+const MarketsPage = lazy(() => import('./studio/MarketsPage').then((m) => ({ default: m.MarketsPage })));
+const ScreenerPage = lazy(() => import('./studio/ScreenerPage').then((m) => ({ default: m.ScreenerPage })));
+const SwapPage = lazy(() => import('./studio/SwapPage').then((m) => ({ default: m.SwapPage })));
+const LimitOrdersPage = lazy(() => import('./studio/LimitOrdersPage').then((m) => ({ default: m.LimitOrdersPage })));
+const CreateTokenPage = lazy(() => import('./studio/CreateTokenPage').then((m) => ({ default: m.CreateTokenPage })));
+const HistoryPage = lazy(() => import('./studio/HistoryPage').then((m) => ({ default: m.HistoryPage })));
+const AnalyticsPage = lazy(() => import('./studio/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const LeaderboardPage = lazy(() => import('./studio/LeaderboardPage').then((m) => ({ default: m.LeaderboardPage })));
+const CodeStudioPage = lazy(() => import('./studio/CodeStudioPage').then((m) => ({ default: m.CodeStudioPage })));
+const SettingsPage = lazy(() => import('./studio/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+
+function PageFallback() {
+  return (
+    <div className="p-8 text-xs text-[#57585C] dark:text-neutral-400">
+      Loading view…
+    </div>
+  );
+}
 
 function ScrollHandler() {
   const { pathname, hash } = useLocation();
@@ -48,7 +57,8 @@ export default function App() {
       <WalletProvider>
         <BrowserRouter>
           <ScrollHandler />
-          <Routes>
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
             {/* Public STRATA Website (or Studio root on app.stratadex.site) */}
             <Route
               path="/"
@@ -232,7 +242,8 @@ export default function App() {
             />
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </BrowserRouter>
       </WalletProvider>
     </ThemeProvider>

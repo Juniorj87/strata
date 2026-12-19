@@ -1,19 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Send, Settings, Sparkles, Trash2, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { ArrowRight, Bot, Clock, Loader2, Send, Settings, Sparkles, Target, Trash2, X } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useWallet } from '../context/WalletContext';
 import {
   AI_PROVIDER_PRESETS,
   AiChatMessage,
   AiConfig,
   AiProviderId,
+  AiStrategySuggestion,
+  answerWithLocalQuantEngine,
   askAiCopilot,
   buildAsentumLiveContext,
   extractAddressesFromText,
   getAiConfig,
   isAiConfigured,
+  parseBotBlueprintFromReply,
+  savePendingAiBotDraft,
   setAiConfig,
 } from '../lib/aiCopilot';
+import { getStrategyDefinition } from '../lib/strategies';
+import { isAppSubdomain } from '../lib/domains';
 import { fetchLivePools, MarketPool } from '../lib/venues';
 
 export function openAiCopilotDrawer(prefillPrompt?: string): void {
@@ -29,10 +35,11 @@ export function AiCopilotDrawer({
   open: boolean;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
   const { address, strategies } = useWallet();
   const [cfg, setCfg] = useState<AiConfig>(() => getAiConfig());
   const [configured, setConfigured] = useState(() => isAiConfigured());
-  const [showSetup, setShowSetup] = useState(() => !isAiConfigured());
+  const [showSetup, setShowSetup] = useState(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -45,7 +52,6 @@ export function AiCopilotDrawer({
       setCfg(latest);
       const ok = isAiConfigured(latest);
       setConfigured(ok);
-      if (!ok) setShowSetup(true);
     }
   }, [open]);
 
@@ -84,14 +90,16 @@ export function AiCopilotDrawer({
     }
   };
 
+  const handleLaunchBlueprint = (blueprint: AiStrategySuggestion) => {
+    savePendingAiBotDraft(blueprint);
+    window.dispatchEvent(new CustomEvent('strata:apply-ai-draft', { detail: blueprint }));
+    onClose();
+    navigate(isAppSubdomain() ? '/create' : '/app');
+  };
+
   const sendPrompt = async (text: string, includeLiveBots = false) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
-    if (!isAiConfigured()) {
-      setShowSetup(true);
-      setError('Add your free-tier API key first.');
-      return;
-    }
 
     setError('');
     const nextHistory: AiChatMessage[] = [...messages, { role: 'user', content: trimmed }];
@@ -100,13 +108,21 @@ export function AiCopilotDrawer({
     setLoading(true);
 
     try {
+      const hasAiKey = isAiConfigured();
+      if (!hasAiKey) {
+        const pools: MarketPool[] = await fetchLivePools().catch(() => []);
+        const reply = await answerWithLocalQuantEngine(trimmed, pools);
+        setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);
+        return;
+      }
+
       let contextBlock: string | undefined;
       const hasAddressInMsg = extractAddressesFromText(trimmed).length > 0;
       const looksLikeChainOrBotQuery =
         includeLiveBots ||
         hasAddressInMsg ||
         Boolean(address) ||
-        /bot|trade|pnl|escrow|wallet|pool|chain|block|tx|why|почему|бот|сдел|торг|кошел|баланс|пул|проверь|статус/i.test(
+        /bot|trade|pnl|escrow|wallet|pool|chain|block|tx|why|create|entry|token|dca|grid|twap|horizon|почему|бот|сдел|торг|кошел|баланс|пул|проверь|статус|создай|сделай|вход|токен|срок|метрик|анализ/i.test(
           trimmed,
         );
 
@@ -148,7 +164,7 @@ export function AiCopilotDrawer({
             <div>
               <div className="font-display text-sm font-semibold">STRATA AI Copilot</div>
               <div className="text-[11px] text-[#57585C] dark:text-neutral-400">
-                {configured ? `${AI_PROVIDER_PRESETS[cfg.provider].label} · ${cfg.model}` : 'BYOK · Free tier supported'}
+                {configured ? `${AI_PROVIDER_PRESETS[cfg.provider].label} · ${cfg.model}` : 'Built-in Quant Engine · Optional BYOK'}
               </div>
             </div>
           </div>
@@ -233,9 +249,16 @@ export function AiCopilotDrawer({
           {messages.length === 0 && (
             <div className="space-y-3 text-xs text-[#57585C] dark:text-neutral-400">
               <p>
-                Ask anything about your live bots, why a strategy hasn&apos;t traded yet, pool prices, Gas Escrow, or Asentum Hardened JS &amp; MCP.
+                Ask me to analyze any token&apos;s liquidity, volume, volatility &amp; optimal entry, recommend the best bot &amp; duration, and draft it for 1-click launch.
               </p>
               <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => sendPrompt('Проанализируй самый активный токен: дай оптимальный вход, подходящего бота и на какой срок его запускать.', true)}
+                  className="border border-[#D9481F]/40 bg-[#D9481F]/5 px-3 py-2 text-left text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:bg-[#D9481F]/10 dark:text-[#F2EFE9]"
+                >
+                  Analyze top token → optimal entry, bot &amp; horizon
+                </button>
                 <button
                   type="button"
                   onClick={() => sendPrompt('Check all my active bots: why are some not trading yet, and should I change anything?', true)}
@@ -250,29 +273,83 @@ export function AiCopilotDrawer({
                 >
                   Explain Contract ASE vs Gas Escrow
                 </button>
-                <button
-                  type="button"
-                  onClick={() => sendPrompt('How do I connect an external AI agent (Claude / Cursor) to Asentum via @asentum/mcp?', false)}
-                  className="border border-black/15 bg-white px-3 py-2 text-left text-xs font-medium text-[#111214] hover:border-[#D9481F] dark:border-white/15 dark:bg-[#1A1A17] dark:text-[#F2EFE9]"
-                >
-                  How to connect @asentum/mcp to Claude / Cursor
-                </button>
               </div>
             </div>
           )}
 
-          {messages.map((m, idx) => (
-            <div
-              key={idx}
-              className={`border p-3 text-xs whitespace-pre-wrap leading-relaxed ${
-                m.role === 'user'
-                  ? 'ml-6 border-[#D9481F]/30 bg-[#D9481F]/10 text-[#111214] dark:text-[#F2EFE9]'
-                  : 'mr-4 border-black/10 bg-white text-[#111214] dark:border-white/10 dark:bg-[#1A1A17] dark:text-[#F2EFE9]'
-              }`}
-            >
-              {m.content}
-            </div>
-          ))}
+          {messages.map((m, idx) => {
+            if (m.role === 'user') {
+              return (
+                <div
+                  key={idx}
+                  className="ml-6 border border-[#D9481F]/30 bg-[#D9481F]/10 p-3 text-xs whitespace-pre-wrap leading-relaxed text-[#111214] dark:text-[#F2EFE9]"
+                >
+                  {m.content}
+                </div>
+              );
+            }
+            const { cleanText, blueprint } = parseBotBlueprintFromReply(m.content);
+            const blueprintDef = blueprint ? getStrategyDefinition(blueprint.templateId) : null;
+            return (
+              <div
+                key={idx}
+                className="mr-4 border border-black/10 bg-white p-3 text-xs leading-relaxed text-[#111214] dark:border-white/10 dark:bg-[#1A1A17] dark:text-[#F2EFE9] space-y-3"
+              >
+                <div className="whitespace-pre-wrap">{cleanText}</div>
+                {blueprint && blueprintDef && (
+                  <div className="border border-[#D9481F]/35 bg-[#F7F5F0] p-3 dark:bg-[#111210] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#D9481F]">
+                        <Bot className="h-3.5 w-3.5" />
+                        <span>{blueprintDef.name}</span>
+                        {blueprint.symbol && (
+                          <span className="font-mono text-[#111214] dark:text-[#F2EFE9]">
+                            · {blueprint.symbol}/ASE
+                          </span>
+                        )}
+                      </div>
+                      {blueprint.horizon && (
+                        <span className="inline-flex items-center gap-1 bg-black/5 px-2 py-0.5 font-mono text-[10px] text-[#57585C] dark:bg-white/10 dark:text-neutral-300">
+                          <Clock className="h-3 w-3" />
+                          {blueprint.horizon}
+                        </span>
+                      )}
+                    </div>
+
+                    {blueprint.entryNote && (
+                      <div className="flex items-start gap-1.5 text-[11px] text-[#57585C] dark:text-neutral-300">
+                        <Target className="h-3.5 w-3.5 shrink-0 text-[#D9481F] mt-0.5" />
+                        <span>{blueprint.entryNote}</span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(blueprint.paramValues).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="border border-black/10 bg-white px-2 py-0.5 font-mono text-[10px] dark:border-white/10 dark:bg-[#1A1A17]"
+                        >
+                          {k}: {v}
+                        </span>
+                      ))}
+                      <span className="border border-black/10 bg-white px-2 py-0.5 font-mono text-[10px] dark:border-white/10 dark:bg-[#1A1A17]">
+                        escrow: {blueprint.gasEscrowAse} ASE
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleLaunchBlueprint(blueprint)}
+                      className="flex w-full items-center justify-center gap-1.5 bg-[#D9481F] px-3 py-2 text-xs font-medium text-white hover:bg-[#BD3B16]"
+                    >
+                      <span>Create &amp; Launch Bot in Studio</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           {loading && (
             <div className="mr-4 flex items-center gap-2 border border-black/10 bg-white p-3 text-xs text-[#57585C] dark:border-white/10 dark:bg-[#1A1A17] dark:text-neutral-400">

@@ -28,6 +28,7 @@ import {
 import {
   computeStrategyPnl,
   formatIntervalHuman,
+  getCachedStrategySnapshot,
   getStrategyDefinition,
   getStrategyRuns,
   getStrategyTradesCount,
@@ -58,9 +59,10 @@ export function StrategyDetailPage() {
     refreshBalance,
   } = useWallet();
 
-  const [snap, setSnap] = useState<OnChainStrategySnapshot | null>(null);
+  const initialCached = contractParam ? getCachedStrategySnapshot(contractParam) : null;
+  const [snap, setSnap] = useState<OnChainStrategySnapshot | null>(initialCached);
   const [pnl, setPnl] = useState<StrategyPnlSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState('');
 
   const [actionBusy, setActionBusy] = useState(false);
@@ -80,11 +82,12 @@ export function StrategyDetailPage() {
 
   const loadSnapshot = useCallback(async () => {
     if (!contractParam) return;
-    setLoading(true);
+    const cached = getCachedStrategySnapshot(contractParam);
+    if (!cached) setLoading(true);
     setError('');
     try {
       const [data, pools] = await Promise.all([
-        inspectOnChainStrategy(contractParam),
+        inspectOnChainStrategy(contractParam, { includeEvents: false, includeSource: false }),
         fetchLivePools().catch(() => []),
       ]);
       setSnap(data);
@@ -95,6 +98,13 @@ export function StrategyDetailPage() {
       );
       setMatchedPool(pool || null);
       setPnl(computeStrategyPnl(data, pool?.priceAsePerToken || 0, pool?.decimals || 18));
+      setLoading(false);
+
+      if (!data.sourceCode) {
+        void inspectOnChainStrategy(contractParam, { includeEvents: false, includeSource: true })
+          .then((full) => setSnap(full))
+          .catch(() => {});
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to read strategy state.');
     } finally {

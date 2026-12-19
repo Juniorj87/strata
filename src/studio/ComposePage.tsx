@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import {
+  AiStrategySuggestion,
+  consumePendingAiBotDraft,
   isAiConfigured,
   suggestStrategyWithAi,
 } from '../lib/aiCopilot';
@@ -241,6 +243,43 @@ export function ComposePage() {
   const [aiDraftError, setAiDraftError] = useState('');
   const pendingAiParamsRef = React.useRef<Record<string, string> | null>(null);
   const pendingAiEscrowRef = React.useRef<string | null>(null);
+
+  const applyAiDraft = React.useCallback(
+    (suggestion: AiStrategySuggestion) => {
+      if (suggestion.poolKey) {
+        setSelectedPoolKey(suggestion.poolKey);
+      }
+      if (suggestion.templateId === strategyId) {
+        setParamValues(suggestion.paramValues);
+        setGasEscrowAse(suggestion.gasEscrowAse);
+      } else {
+        pendingAiParamsRef.current = suggestion.paramValues;
+        pendingAiEscrowRef.current = suggestion.gasEscrowAse;
+        handleSelectStrategy(suggestion.templateId);
+      }
+      const parts = [
+        suggestion.entryNote ? `Entry: ${suggestion.entryNote}` : '',
+        suggestion.horizon ? `Horizon: ${suggestion.horizon}` : '',
+        suggestion.rationale || '',
+      ].filter(Boolean);
+      setAiDraftNote(parts.join(' · '));
+      setAiDraftError('');
+    },
+    [strategyId],
+  );
+
+  useEffect(() => {
+    const pending = consumePendingAiBotDraft();
+    if (pending) {
+      applyAiDraft(pending);
+    }
+    const onDraftEvent = (e: Event) => {
+      const detail = (e as CustomEvent<AiStrategySuggestion>).detail;
+      if (detail) applyAiDraft(detail);
+    };
+    window.addEventListener('strata:apply-ai-draft', onDraftEvent);
+    return () => window.removeEventListener('strata:apply-ai-draft', onDraftEvent);
+  }, [applyAiDraft]);
 
   useEffect(() => {
     if (pendingAiParamsRef.current) {
@@ -588,10 +627,6 @@ export function ComposePage() {
           e.preventDefault();
           const goal = aiGoal.trim();
           if (!goal || aiDrafting) return;
-          if (!isAiConfigured()) {
-            openAiCopilotDrawer(goal);
-            return;
-          }
           const isQuestionOrAudit =
             /\?$/.test(goal) ||
             (/\b(мои\s*бот|проанализ|почему|статус|проверь|покажи|my\s*bot|analyze|status|check|explain|why)\b/i.test(
@@ -609,18 +644,7 @@ export function ComposePage() {
           setAiDraftNote('');
           try {
             const suggestion = await suggestStrategyWithAi(goal, pools);
-            if (suggestion.poolKey) {
-              setSelectedPoolKey(suggestion.poolKey);
-            }
-            if (suggestion.templateId === strategyId) {
-              setParamValues(suggestion.paramValues);
-              setGasEscrowAse(suggestion.gasEscrowAse);
-            } else {
-              pendingAiParamsRef.current = suggestion.paramValues;
-              pendingAiEscrowRef.current = suggestion.gasEscrowAse;
-              handleSelectStrategy(suggestion.templateId);
-            }
-            setAiDraftNote(suggestion.rationale);
+            applyAiDraft(suggestion);
           } catch (err) {
             setAiDraftError(err instanceof Error ? err.message : 'Could not draft strategy with AI.');
           } finally {
@@ -647,7 +671,7 @@ export function ComposePage() {
             className="inline-flex items-center justify-center gap-1.5 bg-[#111214] px-4 py-2 text-xs font-medium text-[#F7F5F0] hover:bg-[#2a2b2f] disabled:opacity-40 dark:bg-[#F2EFE9] dark:text-[#111210] whitespace-nowrap"
           >
             {aiDrafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            <span>{aiDrafting ? 'Drafting…' : isAiConfigured() ? 'Draft with AI' : 'Connect AI Key'}</span>
+            <span>{aiDrafting ? 'Drafting…' : isAiConfigured() ? 'Draft with AI' : 'Draft Bot'}</span>
           </button>
           <button
             type="button"

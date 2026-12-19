@@ -988,6 +988,21 @@ export interface OnChainStrategySnapshot {
 }
 
 const INSPECT_TIMEOUT_MS = 4500;
+const SNAPSHOT_CACHE_TTL_MS = 15_000;
+
+const snapshotCache = new Map<string, { at: number; value: OnChainStrategySnapshot }>();
+
+export function getCachedStrategySnapshot(contractAddr: string): OnChainStrategySnapshot | null {
+  try {
+    const key = toAse1(contractAddr);
+    const entry = snapshotCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > SNAPSHOT_CACHE_TTL_MS) return null;
+    return entry.value;
+  } catch {
+    return null;
+  }
+}
 
 export interface InspectStrategyOptions {
   includeEvents?: boolean;
@@ -1139,7 +1154,7 @@ export async function inspectOnChainStrategy(
         }))
       : [];
 
-  return {
+  const snapshot: OnChainStrategySnapshot = {
     address: ase1,
     addressHex: hex,
     template,
@@ -1154,14 +1169,25 @@ export async function inspectOnChainStrategy(
     cronJob,
     contractAseBalanceWei,
     contractTokenBalanceWei,
-    sourceCode,
+    sourceCode: sourceCode || (snapshotCache.get(ase1)?.value.sourceCode ?? ''),
     codeHash,
-    computedBlake3,
-    hashVerified,
+    computedBlake3:
+      computedBlake3 ||
+      (snapshotCache.get(ase1)?.value.computedBlake3 ?? ''),
+    hashVerified:
+      hashVerified ||
+      Boolean(
+        codeHash &&
+          snapshotCache.get(ase1)?.value.computedBlake3 &&
+          codeHash.toLowerCase() === snapshotCache.get(ase1)!.value.computedBlake3.toLowerCase(),
+      ),
     rawStatus,
     rawConfig,
-    events,
+    events: includeEvents ? events : (snapshotCache.get(ase1)?.value.events ?? []),
   };
+
+  snapshotCache.set(ase1, { at: Date.now(), value: snapshot });
+  return snapshot;
 }
 
 export function formatRuleSentence(

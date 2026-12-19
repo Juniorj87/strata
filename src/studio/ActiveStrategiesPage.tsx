@@ -157,7 +157,10 @@ export function ActiveStrategiesPage() {
       return;
     }
     try {
-      const snap = await inspectOnChainStrategy(trackAddr.trim());
+      const snap = await inspectOnChainStrategy(trackAddr.trim(), {
+        includeEvents: false,
+        includeSource: false,
+      });
       addTrackedStrategy({
         address: toAse1(trackAddr.trim()),
         template: snap.template || 'custom',
