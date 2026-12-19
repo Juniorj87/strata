@@ -34,6 +34,7 @@ import {
   getStrategyTradesCount,
   inspectOnChainStrategy,
   OnChainStrategySnapshot,
+  saveFinalStrategyPnl,
   StrategyPnlSummary,
 } from '../lib/strategies';
 import { fetchLivePools, MarketPool } from '../lib/venues';
@@ -134,6 +135,9 @@ export function StrategyDetailPage() {
       return;
     }
     setActionBusy(true);
+    const preActionPnl = snap
+      ? computeStrategyPnl(snap, matchedPool?.priceAsePerToken || 0, matchedPool?.decimals || 18)
+      : null;
     try {
       setActionStatus(`Waiting for wallet approval: ${label}…`);
       const res = await window.asentum.callContract(callParams);
@@ -156,6 +160,9 @@ export function StrategyDetailPage() {
         throw new Error(receipt.error || `${label} failed on-chain.`);
       }
       setActionStatus(`${label} confirmed.`);
+      if (type === 'withdraw' && snap && preActionPnl) {
+        saveFinalStrategyPnl(snap.address, preActionPnl);
+      }
       await Promise.all([loadSnapshot(), refreshBalance()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : `${label} failed.`);
@@ -174,6 +181,11 @@ export function StrategyDetailPage() {
       return;
     }
     setClosing(true);
+    const preClosePnl = computeStrategyPnl(
+      snap,
+      matchedPool?.priceAsePerToken || 0,
+      matchedPool?.decimals || 18,
+    );
     try {
       const result = await closeBot({
         snapshot: snap,
@@ -199,6 +211,9 @@ export function StrategyDetailPage() {
         );
       } else {
         setCloseStatus('Bot closed and all funds withdrawn.');
+      }
+      if (result.ok || result.withdrawnAseWei > 0n || result.withdrawnTokensWei > 0n) {
+        saveFinalStrategyPnl(snap.address, preClosePnl);
       }
       await Promise.all([loadSnapshot(), refreshBalance()]);
     } catch (err) {
@@ -368,7 +383,9 @@ export function StrategyDetailPage() {
       {/* Separated Ledger Row: Trading Capital vs Cron Escrow vs Runs */}
       <div className="grid grid-cols-1 divide-y divide-black/10 border border-black/10 bg-white dark:divide-white/10 dark:border-white/10 dark:bg-[#1A1A17] sm:grid-cols-2 lg:grid-cols-5 sm:divide-y-0 sm:divide-x">
         <div className="p-5">
-          <div className="text-xs text-[#57585C] dark:text-neutral-400">Strategy PnL</div>
+          <div className="text-xs text-[#57585C] dark:text-neutral-400">
+            Strategy PnL{pnl?.final ? ' · final' : ''}
+          </div>
           <div
             className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
               !pnl?.hasTrades
@@ -381,13 +398,19 @@ export function StrategyDetailPage() {
             {isSignalOnly
               ? 'Signal only'
               : pnl?.hasTrades
-                ? `${pnl.pnlAse > 0 ? '+' : ''}${pnl.pnlAse.toFixed(4)} ASE`
+                ? `${pnl.pnlAse > 0 ? '+' : ''}${pnl.pnlAse.toFixed(4)} ASE${pnl.proceedsOnly ? ' earned' : ''}`
                 : 'No trades yet'}
           </div>
           {pnl?.hasTrades ? (
             <div className="mt-0.5 font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums">
-              {pnl.pnlPct > 0 ? '+' : ''}
-              {pnl.pnlPct.toFixed(2)}%
+              {pnl.proceedsOnly ? (
+                'Gross proceeds'
+              ) : (
+                <>
+                  {pnl.pnlPct > 0 ? '+' : ''}
+                  {pnl.pnlPct.toFixed(2)}%
+                </>
+              )}
             </div>
           ) : (
             <div className="mt-0.5 text-xs text-[#57585C] dark:text-neutral-400">

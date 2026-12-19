@@ -4,6 +4,7 @@ import { ArrowRight, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import {
   computeStrategyPnl,
+  getFinalStrategyPnl,
   getStrategyDefinition,
   getStrategyRuns,
   getStrategyTradesCount,
@@ -14,6 +15,7 @@ import {
 import { fetchLivePools, MarketPool } from '../lib/venues';
 import {
   fetchAddressTransfers,
+  fetchContractEvents,
   fetchTokenBalance,
   formatAseAmount,
   formatTokenUnits,
@@ -22,6 +24,38 @@ import {
   toAse1,
   toHexAddress,
 } from '../lib/asentum';
+
+/** Closed bots may need recent Fill events to recover the token amount after withdrawal. */
+function needsFillEvents(snap: OnChainStrategySnapshot): boolean {
+  if (getFinalStrategyPnl(snap.address)) return false;
+  const rs = snap.rawStatus || {};
+  if (snap.template === 'dca' || snap.template === 'mean-reversion') {
+    return (
+      BigInt(snap.contractTokenBalanceWei || '0') === 0n &&
+      Number(rs.spentAseWei || '0') > 0
+    );
+  }
+  if (snap.template === 'momentum-trader') {
+    return Number(rs.earned || '0') > 0;
+  }
+  return false;
+}
+
+async function attachFillEvents(snap: OnChainStrategySnapshot): Promise<OnChainStrategySnapshot> {
+  if (!needsFillEvents(snap) || (snap.events && snap.events.length > 0)) return snap;
+  const logs = await fetchContractEvents(snap.address, undefined, 1500).catch(() => []);
+  if (!logs.length) return snap;
+  return {
+    ...snap,
+    events: logs.map((l) => ({
+      eventName: l.topics?.[0] ? `Event ${l.topics[0].slice(0, 10)}` : 'Log',
+      blockNumber: Number(l.blockNumber || 0),
+      txHash: String(l.transactionHash || ''),
+      rawTopics: l.topics || [],
+      data: String(l.data || ''),
+    })),
+  };
+}
 import { StateLabel } from '../ui/StateLabel';
 
 const FILTERS: { id: 'all' | OnChainStrategyState; label: string }[] = [
@@ -59,11 +93,11 @@ export function ActiveStrategiesPage() {
             )
           : ([] as PromiseSettledResult<OnChainStrategySnapshot>[]);
 
-      setSnapshots(
-        results
-          .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
-          .map((r) => r.value),
-      );
+      const loaded = results
+        .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
+        .map((r) => r.value);
+      const enriched = await Promise.all(loaded.map((s) => attachFillEvents(s)));
+      setSnapshots(enriched);
       setLoading(false);
 
       const poolList = await poolsPromise;
@@ -395,13 +429,18 @@ export function ActiveStrategiesPage() {
                 ? 'text-[#18794E] dark:text-emerald-400'
                 : 'text-[#C22727] dark:text-red-400';
             const settledEmpty = isSettledEmpty(snap);
+            const pnlLabel = isSignalOnly ? '—' : !pnl.hasTrades
+              ? 'No trades'
+              : pnl.proceedsOnly
+                ? `${pnlSign}${pnl.pnlAse.toFixed(4)} ASE earned`
+                : `${pnlSign}${pnl.pnlAse.toFixed(4)} ASE (${pnl.pnlPct > 0 ? '+' : ''}${pnl.pnlPct.toFixed(2)}%)`;
             return (
               <Link
                 key={snap.address}
                 to={`/app/strategy/${snap.address}`}
                 className={`flex flex-col gap-4 p-5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                   settledEmpty
-                    ? 'bg-[#F7F5F0]/60 opacity-45 grayscale hover:opacity-75 dark:bg-[#121210] dark:opacity-45 dark:hover:opacity-75'
+                    ? 'bg-[#F7F5F0]/70 hover:bg-[#EFECE4] dark:bg-[#121210] dark:hover:bg-white/[0.04]'
                     : 'hover:bg-[#EFECE4]/60 dark:hover:bg-white/[0.03]'
                 }`}
               >
@@ -439,14 +478,10 @@ export function ActiveStrategiesPage() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[#57585C] dark:text-neutral-400">PnL</div>
-                    <div className={`mt-0.5 font-mono tabular-nums ${pnlClass}`}>
-                      {isSignalOnly
-                        ? '—'
-                        : pnl.hasTrades
-                          ? `${pnlSign}${pnl.pnlAse.toFixed(4)} ASE (${pnlSign}${pnl.pnlPct.toFixed(2)}%)`
-                          : 'No trades'}
+                    <div className="text-[#57585C] dark:text-neutral-400">
+                      {pnl.final ? 'PnL (final)' : 'PnL'}
                     </div>
+                    <div className={`mt-0.5 font-mono tabular-nums ${pnlClass}`}>{pnlLabel}</div>
                   </div>
                   <div className="text-right">
                     <div className="text-[#57585C] dark:text-neutral-400">Contract ASE</div>

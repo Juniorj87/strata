@@ -1263,10 +1263,105 @@ export interface StrategyPnlSummary {
   pnlAse: number;
   pnlPct: number;
   realizedAse: number;
+  /** True when only gross proceeds are known (cost basis is not on-chain). */
+  proceedsOnly?: boolean;
+  /** True when the result is the saved final figure of a finished bot. */
+  final?: boolean;
+}
+
+const FINAL_PNL_KEY_PREFIX = 'strata.pnl.final.';
+
+export function getFinalStrategyPnl(contractAddr: string): StrategyPnlSummary | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(`${FINAL_PNL_KEY_PREFIX}${toAse1(contractAddr)}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StrategyPnlSummary;
+    if (!parsed || !parsed.hasTrades || !Number.isFinite(parsed.pnlAse)) return null;
+    return { ...parsed, final: true };
+  } catch {
+    return null;
+  }
+}
+
+/** Store the final result of a bot once the owner starts withdrawing funds. */
+export function saveFinalStrategyPnl(contractAddr: string, pnl: StrategyPnlSummary): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!pnl.hasTrades || !Number.isFinite(pnl.pnlAse)) return;
+    const key = `${FINAL_PNL_KEY_PREFIX}${toAse1(contractAddr)}`;
+    if (window.localStorage.getItem(key)) return;
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        hasTrades: true,
+        pnlAse: pnl.pnlAse,
+        pnlPct: pnl.pnlPct,
+        realizedAse: pnl.realizedAse,
+        proceedsOnly: pnl.proceedsOnly,
+        savedAt: Date.now(),
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function safeBigInt(value: unknown): bigint {
+  try {
+    return BigInt(String(value ?? '0'));
+  } catch {
+    return 0n;
+  }
+}
+
+function parseEventData(data: string | undefined): Record<string, unknown> | null {
+  try {
+    const raw = String(data || '').trim();
+    if (!raw) return null;
+    if (raw.startsWith('{')) return JSON.parse(raw) as Record<string, unknown>;
+    if (raw.startsWith('0x')) {
+      const hex = raw.slice(2);
+      if (hex.length % 2 !== 0) return null;
+      const bytes = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < bytes.length; i += 1) {
+        bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      }
+      const text = new TextDecoder().decode(bytes).trim();
+      if (text.startsWith('{')) return JSON.parse(text) as Record<string, unknown>;
+    }
+  } catch {
+    // ignore unparseable event payload
+  }
+  return null;
+}
+
+/** Sum token amounts from Fill events (buy: tokens received, sell: tokens sold). */
+function sumFillTokenAmount(
+  snap: OnChainStrategySnapshot,
+  side: 'buy' | 'sell',
+  tokenDecimals: number,
+): number {
+  const token = String(snap.tokenAddress || '').toLowerCase();
+  if (!token) return 0;
+  let totalWei = 0n;
+  for (const ev of snap.events || []) {
+    const parsed = parseEventData(ev.data);
+    if (!parsed) continue;
+    const tokenIn = String(parsed.tokenIn ?? '').toLowerCase();
+    const tokenOut = String(parsed.tokenOut ?? '').toLowerCase();
+    if (side === 'buy' && tokenOut === token) {
+      totalWei += safeBigInt(parsed.amountOut);
+    } else if (side === 'sell' && tokenIn === token) {
+      totalWei += safeBigInt(parsed.amountIn);
+    }
+  }
+  return Number(totalWei) / Math.pow(10, tokenDecimals || 18);
 }
 
 /**
  * Estimates strategy PnL (profit/loss in ASE and %) from on-chain state and live pool spot price.
+ * Finished bots use their saved final result when funds were already withdrawn.
  */
 export function computeStrategyPnl(
   snap: OnChainStrategySnapshot,
@@ -1275,16 +1370,30 @@ export function computeStrategyPnl(
 ): StrategyPnlSummary {
   const rs = snap.rawStatus || {};
   const rc = snap.rawConfig || {};
-  const scale = Math.pow(10, tokenDecimals || 18);
+  const decimals = tokenDecimals || 18;
+  const scale = Math.pow(10, decimals);
   const contractAse = Number(snap.contractAseBalanceWei || '0') / 1e18;
   const contractTok = Number(snap.contractTokenBalanceWei || '0') / scale;
+  const inactive =
+    snap.status === 'completed' || snap.status === 'stopped' || snap.status === 'failed';
+
+  if (inactive) {
+    const saved = getFinalStrategyPnl(snap.address);
+    if (saved) return saved;
+  }
 
   if (snap.template === 'dca' || snap.template === 'mean-reversion') {
     const spentAse = Number(rs.spentAseWei || '0') / 1e18;
     if (spentAse <= 0) {
       return { hasTrades: false, pnlAse: 0, pnlPct: 0, realizedAse: 0 };
     }
-    const valAse = spotPriceAse > 0 ? contractTok * spotPriceAse : spentAse;
+    // Tokens withdrawn by the owner are no longer in the contract;
+    // recover the acquired amount from the last Fill events when possible.
+    const acquiredTokens = contractTok > 0 ? contractTok : sumFillTokenAmount(snap, 'buy', decimals);
+    if (acquiredTokens <= 0) {
+      return { hasTrades: false, pnlAse: 0, pnlPct: 0, realizedAse: 0 };
+    }
+    const valAse = spotPriceAse > 0 ? acquiredTokens * spotPriceAse : spentAse;
     const pnlAse = valAse - spentAse;
     const pnlPct = (pnlAse / spentAse) * 100;
     return { hasTrades: true, pnlAse, pnlPct, realizedAse: 0 };
@@ -1296,7 +1405,8 @@ export function computeStrategyPnl(
     if (buySpent <= 0 && sellSpent <= 0) {
       return { hasTrades: false, pnlAse: 0, pnlPct: 0, realizedAse: 0 };
     }
-    const centerPx = Number(rs.centerPriceAseWei || '0') / 1e18 || spotPriceAse;
+    const centerPx =
+      Number(rs.centerPriceAseWei || rs.center || '0') / 1e18 || spotPriceAse;
     const initBuyBudget = Number(rc.buyBudgetAseWei || rs.buyBudgetAseWei || '0') / 1e18;
     const initSellBudget = Number(rc.sellBudgetWei || rs.sellBudgetWei || '0') / scale;
     const initTotalAse = initBuyBudget + initSellBudget * centerPx;
@@ -1317,17 +1427,54 @@ export function computeStrategyPnl(
     const remaining = Number(rs.remainingTokenWei || '0') / scale;
     if (notional > remaining) soldTokens = notional - remaining;
   }
+  if (soldTokens <= 0 && snap.template === 'momentum-trader') {
+    soldTokens = sumFillTokenAmount(snap, 'sell', decimals);
+  }
 
   if (earnedAse <= 0 && soldTokens <= 0) {
     return { hasTrades: false, pnlAse: 0, pnlPct: 0, realizedAse: 0 };
   }
 
-  const refPx =
+  const storedRefPx =
     Number(rs.referencePriceAseWei || rs.costBasisAseWeiPerToken || rs.anchorPriceAseWei || '0') /
-      1e18 || spotPriceAse;
+    1e18;
+  let refPx = storedRefPx || spotPriceAse;
+
+  if (snap.template === 'limit-exit') {
+    const target = Number(rs.targetPriceAseWei || '0') / 1e18;
+    const upsideBps = Number(rc.targetUpsideBps ?? rs.targetUpsideBps ?? '0');
+    if (target > 0 && upsideBps > 0) {
+      refPx = target / (1 + upsideBps / 10000);
+    }
+  } else if (snap.template === 'scale') {
+    const start = Number(rs.startPriceAseWei || '0') / 1e18;
+    if (start > 0) refPx = start;
+  } else if (snap.template === 'risk-managed' && !storedRefPx) {
+    const avgFill = soldTokens > 0 ? earnedAse / soldTokens : 0;
+    const reason = String(rs.pendingExitReason || '');
+    const tpBps = Number(rc.takeProfitBps ?? rs.takeProfitBps ?? '0');
+    const slBps = Number(rc.stopLossBps ?? rs.stopLossBps ?? '0');
+    if (avgFill > 0 && reason === 'take-profit' && tpBps > 0) {
+      refPx = avgFill / (1 + tpBps / 10000);
+    } else if (avgFill > 0 && reason === 'stop-loss' && slBps > 0 && slBps < 10000) {
+      refPx = avgFill / (1 - slBps / 10000);
+    }
+  }
+
   const baselineAse = soldTokens > 0 && refPx > 0 ? soldTokens * refPx : 0;
-  const pnlAse = baselineAse > 0 ? earnedAse - baselineAse : 0;
-  const pnlPct = baselineAse > 0 ? (pnlAse / baselineAse) * 100 : 0;
+  if (baselineAse <= 0) {
+    // Cost basis is not available on-chain (for example momentum-trader without
+    // recent Fill events): report gross ASE proceeds instead of a false zero.
+    return {
+      hasTrades: true,
+      pnlAse: earnedAse,
+      pnlPct: 0,
+      realizedAse: earnedAse,
+      proceedsOnly: true,
+    };
+  }
+  const pnlAse = earnedAse - baselineAse;
+  const pnlPct = (pnlAse / baselineAse) * 100;
   return { hasTrades: true, pnlAse, pnlPct, realizedAse: earnedAse };
 }
 
