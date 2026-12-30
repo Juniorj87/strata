@@ -29,7 +29,7 @@ export function SiteShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#F7F5F0] text-[#111214] dark:bg-[#141412] dark:text-[#F2EFE9] flex flex-col transition-colors">
       {/* Strict 3-zone top bar */}
       <header className="sticky top-0 z-40 border-b border-black/15 bg-[#F7F5F0]/95 backdrop-blur-sm dark:border-white/10 dark:bg-[#141412]/95">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-6">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6">
           <Link
             to="/"
             className="inline-flex items-center gap-2.5 text-lg font-semibold tracking-tight text-[#111214] dark:text-[#F2EFE9] whitespace-nowrap shrink-0"
@@ -125,7 +125,7 @@ export function SiteShell({ children }: { children: React.ReactNode }) {
 
             <AppLink
               to="/app"
-              className="inline-flex items-center justify-center bg-[#D9481F] px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#BD3B16] whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center bg-[#D9481F] px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-medium text-white transition-colors hover:bg-[#BD3B16] whitespace-nowrap shrink-0"
             >
               Open App
             </AppLink>

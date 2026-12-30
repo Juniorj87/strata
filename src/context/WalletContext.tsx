@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  type AsentumProvider,
   fetchAddressTxs,
   fetchBalanceWei,
   fetchHeads,
@@ -8,8 +9,15 @@ import {
   toHexAddress,
 } from '../lib/asentum';
 import { inspectOnChainStrategy } from '../lib/strategies';
+import {
+  clearTelegramSession,
+  createTelegramProvider,
+  getTelegramSessionStatus,
+  loadSavedTelegramSession,
+  saveTelegramSession,
+} from '../lib/telegramWallet';
 
-export type WalletMode = 'disconnected' | 'extension' | 'watch';
+export type WalletMode = 'disconnected' | 'extension' | 'telegram' | 'watch';
 
 export interface ActivityRecord {
   id: string;
@@ -32,6 +40,8 @@ export interface TrackedStrategyEntry {
 
 interface WalletContextValue {
   mode: WalletMode;
+  canSign: boolean;
+  provider: AsentumProvider | null;
   address: string | null;
   addressHex: string | null;
   balanceWei: bigint | null;
@@ -42,6 +52,7 @@ interface WalletContextValue {
   strategies: TrackedStrategyEntry[];
   activities: ActivityRecord[];
   connectExtension: () => Promise<void>;
+  connectTelegramSession: (sessionId: string, address: string) => void;
   connectWatchAddress: (addr: string) => void;
   disconnect: () => Promise<void>;
   refreshBalance: () => Promise<void>;
@@ -62,6 +73,7 @@ const ACTIVITY_PREFIX = 'strata.activity.';
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<WalletMode>('disconnected');
   const [address, setAddress] = useState<string | null>(null);
+  const [telegramSessionId, setTelegramSessionId] = useState<string | null>(null);
   const [balanceWei, setBalanceWei] = useState<bigint | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [extensionInstalled, setExtensionInstalled] = useState(false);
@@ -141,6 +153,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           if (existing && isValidAddress(existing)) {
             const ase1 = toAse1(existing);
             setMode('extension');
+            setTelegramSessionId(null);
             setAddress(ase1);
             loadAccountData(ase1);
             return;
@@ -149,12 +162,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           // ignore
         }
       }
+      // Restore saved Telegram wallet session if still active
+      const tg = loadSavedTelegramSession();
+      if (tg && isValidAddress(tg.address)) {
+        let alive = true;
+        try {
+          const st = await getTelegramSessionStatus(tg.sessionId);
+          alive = st.status === 'connected';
+        } catch {
+          // Keep session on transient network blips
+          alive = true;
+        }
+        if (alive) {
+          const ase1 = toAse1(tg.address);
+          setMode('telegram');
+          setTelegramSessionId(tg.sessionId);
+          setAddress(ase1);
+          loadAccountData(ase1);
+          return;
+        }
+        clearTelegramSession();
+      }
       // Fallback to saved watch address if any
       try {
         const watch = window.localStorage.getItem(WATCH_STORAGE_KEY);
         if (watch && isValidAddress(watch)) {
           const ase1 = toAse1(watch);
           setMode('watch');
+          setTelegramSessionId(null);
           setAddress(ase1);
           loadAccountData(ase1);
         }
@@ -254,41 +289,66 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const prov = typeof window !== 'undefined' ? window.asentum : undefined;
     if (!prov) {
       throw new Error(
-        'Asentum Wallet browser extension was not detected. Install the extension or use Watch Address mode to inspect an existing account.',
+        'Quantrix browser extension was not detected. Install Quantrix or connect with Telegram Wallet instead.',
       );
     }
     const res = await prov.connect();
     if (!res?.address) throw new Error('Wallet connection did not return an address.');
     const ase1 = toAse1(res.address);
+    clearTelegramSession();
     try {
       window.localStorage.removeItem(WATCH_STORAGE_KEY);
     } catch {
       // ignore
     }
     setMode('extension');
+    setTelegramSessionId(null);
     setExtensionLocked(false);
     setAddress(ase1);
     loadAccountData(ase1);
     setWalletModalOpen(false);
   };
 
+  const connectTelegramSession = useCallback(
+    (sessionId: string, rawAddr: string) => {
+      if (!isValidAddress(rawAddr)) {
+        throw new Error('Telegram wallet returned an invalid Asentum address.');
+      }
+      const ase1 = toAse1(rawAddr.trim());
+      saveTelegramSession({ sessionId, address: ase1 });
+      try {
+        window.localStorage.removeItem(WATCH_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setMode('telegram');
+      setTelegramSessionId(sessionId);
+      setAddress(ase1);
+      loadAccountData(ase1);
+      setWalletModalOpen(false);
+    },
+    [loadAccountData],
+  );
+
   const connectWatchAddress = (rawAddr: string) => {
     if (!isValidAddress(rawAddr)) {
       throw new Error('Enter a valid Asentum address (ase1... or 0x...)');
     }
     const ase1 = toAse1(rawAddr.trim());
+    clearTelegramSession();
     try {
       window.localStorage.setItem(WATCH_STORAGE_KEY, ase1);
     } catch {
       // ignore
     }
     setMode('watch');
+    setTelegramSessionId(null);
     setAddress(ase1);
     loadAccountData(ase1);
     setWalletModalOpen(false);
   };
 
-  const disconnect = async () => {
+  const disconnect = useCallback(async () => {
     if (mode === 'extension' && window.asentum?.disconnect) {
       try {
         await window.asentum.disconnect();
@@ -296,17 +356,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
     }
+    clearTelegramSession();
     try {
       window.localStorage.removeItem(WATCH_STORAGE_KEY);
     } catch {
       // ignore
     }
     setMode('disconnected');
+    setTelegramSessionId(null);
     setAddress(null);
     setBalanceWei(null);
     setStrategies([]);
     setActivities([]);
-  };
+  }, [mode]);
+
+  const provider = useMemo<AsentumProvider | null>(() => {
+    if (mode === 'extension') {
+      return typeof window !== 'undefined' && window.asentum ? window.asentum : null;
+    }
+    if (mode === 'telegram' && telegramSessionId && address) {
+      return createTelegramProvider(telegramSessionId, address, () => {
+        void disconnect();
+        setWalletModalOpen(true);
+      });
+    }
+    return null;
+  }, [mode, telegramSessionId, address, disconnect]);
+
+  const canSign = Boolean(provider) && (mode === 'extension' || mode === 'telegram');
 
   const addTrackedStrategy = useCallback(
     (entry: TrackedStrategyEntry) => {
@@ -386,6 +463,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     <WalletContext.Provider
       value={{
         mode,
+        canSign,
+        provider,
         address,
         addressHex: address ? toHexAddress(address) : null,
         balanceWei,
@@ -396,6 +475,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         strategies,
         activities,
         connectExtension,
+        connectTelegramSession,
         connectWatchAddress,
         disconnect,
         refreshBalance,

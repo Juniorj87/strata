@@ -47,6 +47,8 @@ export function LimitOrdersPage() {
     address,
     recordActivity,
     updateActivityStatus,
+    canSign,
+    provider,
     setWalletModalOpen,
     refreshBalance,
   } = useWallet();
@@ -182,8 +184,8 @@ export function LimitOrdersPage() {
       setWalletModalOpen(true);
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
-      setError('Watch mode is read-only. Connect the Asentum Wallet extension to sign orders.');
+    if (!canSign || !provider) {
+      setError('Watch mode is read-only. Connect Quantrix or Telegram Wallet to sign orders.');
       return;
     }
     if (quote.amountInWei <= 0n || quote.minOutWei <= 0n) {
@@ -197,7 +199,6 @@ export function LimitOrdersPage() {
       return;
     }
 
-    const provider = window.asentum;
     setBusy('running');
     try {
       const { hash, approvalHash } = await createLimitOrder({
@@ -245,15 +246,15 @@ export function LimitOrdersPage() {
   };
 
   const handleCancel = async (order: LimitOrder) => {
-    if (!window.asentum) {
-      setError('Connect the Asentum Wallet extension to cancel orders.');
+    if (!canSign || !provider) {
+      setError('Connect Quantrix or Telegram Wallet to cancel orders.');
       return;
     }
     setError('');
     setMessage('');
     setCancellingId(order.id);
     try {
-      const hash = await cancelLimitOrder(window.asentum, order.id);
+      const hash = await cancelLimitOrder(provider, order.id);
       recordActivity({
         hash,
         type: 'swap',

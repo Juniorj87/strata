@@ -65,7 +65,7 @@ function updateStep(steps: Step[], key: string, state: StepState): Step[] {
 }
 
 export function CreateTokenPage() {
-  const { mode, address, recordActivity, updateActivityStatus, setWalletModalOpen } = useWallet();
+  const { canSign, provider, address, recordActivity, updateActivityStatus, setWalletModalOpen } = useWallet();
 
   const [name, setName] = useState('');
   const [symbol, setSymbol] = useState('');
@@ -133,13 +133,12 @@ export function CreateTokenPage() {
       setWalletModalOpen(true);
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
-      setError('Watch mode is read-only. Connect the Asentum Wallet extension to deploy a token.');
+    if (!canSign || !provider) {
+      setError('Watch mode is read-only. Connect Quantrix or Telegram Wallet to deploy a token.');
       return;
     }
     if (!params || formError || busy) return;
 
-    const provider = window.asentum;
     setBusy(true);
     setError('');
     setVerified(null);

@@ -174,7 +174,7 @@ function TokenPicker({
 export function SwapPage() {
   const [searchParams] = useSearchParams();
   const initialPoolParam = searchParams.get('pool') || '';
-  const { mode, address, balanceWei, recordActivity, updateActivityStatus, refreshBalance, setWalletModalOpen } =
+  const { canSign, provider, address, balanceWei, recordActivity, updateActivityStatus, refreshBalance, setWalletModalOpen } =
     useWallet();
 
   const [pools, setPools] = useState<MarketPool[]>([]);
@@ -347,13 +347,12 @@ export function SwapPage() {
       setWalletModalOpen(true);
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
+    if (!canSign || !provider) {
       setSwapState('error');
-      setSwapMsg('Connect the Asentum Wallet browser extension to execute swaps.');
+      setSwapMsg('Connect Quantrix or Telegram Wallet to execute swaps.');
       return;
     }
 
-    const provider = window.asentum;
     const bridge: SwapWalletBridge = {
       approve: async (tokenAddress, spender, amountWei) => {
         const res = await provider.callContract({

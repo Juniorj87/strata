@@ -188,7 +188,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                   {mode === 'watch' ? (
                     <Eye className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                   ) : (
-                    <Wallet className="h-3.5 w-3.5 shrink-0 text-[#D9481F] dark:text-[#EA582B]" />
+                    <Wallet className={`h-3.5 w-3.5 shrink-0 ${mode === 'telegram' ? 'text-[#229ED9]' : 'text-[#D9481F] dark:text-[#EA582B]'}`} />
                   )}
                   <span className="hidden sm:inline">{shortAddress(address)}</span>
                   <span className="sm:hidden">
@@ -197,6 +197,11 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                   {mode === 'watch' && (
                     <span className="hidden sm:inline font-sans text-[11px] text-amber-700 dark:text-amber-400">
                       (Watch)
+                    </span>
+                  )}
+                  {mode === 'telegram' && (
+                    <span className="hidden sm:inline font-sans text-[11px] text-[#229ED9]">
+                      (TG)
                     </span>
                   )}
                 </button>

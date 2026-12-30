@@ -56,6 +56,8 @@ export function StrategyDetailPage() {
     address: walletAddr,
     recordActivity,
     updateActivityStatus,
+    canSign,
+    provider,
     removeTrackedStrategy,
     refreshBalance,
   } = useWallet();
@@ -130,8 +132,8 @@ export function StrategyDetailPage() {
     setActionError('');
     setActionStatus('');
     setLastTxHash('');
-    if (mode !== 'extension' || !window.asentum) {
-      setActionError('Connect your Asentum Wallet browser extension to execute owner actions.');
+    if (!canSign || !provider) {
+      setActionError('Connect Quantrix or Telegram Wallet to execute owner actions.');
       return;
     }
     setActionBusy(true);
@@ -140,7 +142,7 @@ export function StrategyDetailPage() {
       : null;
     try {
       setActionStatus(`Waiting for wallet approval: ${label}…`);
-      const res = await window.asentum.callContract(callParams);
+      const res = await provider.callContract(callParams);
       setLastTxHash(res.txHash);
       recordActivity({
         hash: res.txHash,
@@ -176,8 +178,8 @@ export function StrategyDetailPage() {
     setCloseError('');
     setCloseStatus('');
     setCloseSteps([]);
-    if (mode !== 'extension' || !window.asentum) {
-      setCloseError('Connect your Asentum Wallet browser extension to close a bot.');
+    if (!canSign || !provider) {
+      setCloseError('Connect Quantrix or Telegram Wallet to close a bot.');
       return;
     }
     setClosing(true);
@@ -190,7 +192,7 @@ export function StrategyDetailPage() {
       const result = await closeBot({
         snapshot: snap,
         ownerAddress: walletAddr || '',
-        provider: window.asentum,
+        provider,
         onStep: (step) => {
           setCloseSteps((prev) => [...prev, step]);
           if (step.hash) {

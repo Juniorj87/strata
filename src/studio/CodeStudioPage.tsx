@@ -190,7 +190,7 @@ function validateContractSyntax(source: string): { ok: true } | { ok: false; err
 }
 
 export function CodeStudioPage() {
-  const { mode, address, addTrackedStrategy, recordActivity, updateActivityStatus, setWalletModalOpen } =
+  const { canSign, provider, address, addTrackedStrategy, recordActivity, updateActivityStatus, setWalletModalOpen } =
     useWallet();
 
   const [selectedTemplate, setSelectedTemplate] = useState('starter');
@@ -255,8 +255,8 @@ export function CodeStudioPage() {
       setWalletModalOpen(true);
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
-      setDeployError('Deploying contracts requires the Asentum Wallet browser extension.');
+    if (!canSign || !provider) {
+      setDeployError('Deploying contracts requires a connected Quantrix or Telegram wallet.');
       return;
     }
     const check = validateContractSyntax(sourceCode);
@@ -267,7 +267,7 @@ export function CodeStudioPage() {
 
     setDeploying(true);
     try {
-      const res = await window.asentum.deployContract({ source: sourceCode });
+      const res = await provider.deployContract({ source: sourceCode });
       setDeployTxHash(res.txHash);
       recordActivity({
         hash: res.txHash,
@@ -310,8 +310,8 @@ export function CodeStudioPage() {
       setDeployError('Enter or deploy a valid contract address first.');
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
-      setDeployError('Signing contract calls requires the Asentum Wallet browser extension.');
+    if (!canSign || !provider) {
+      setDeployError('Signing contract calls requires a connected Quantrix or Telegram wallet.');
       return;
     }
     let parsedArgs: string[] = [];
@@ -328,7 +328,7 @@ export function CodeStudioPage() {
     try {
       const valueWei =
         initValueAse && Number(initValueAse) > 0 ? parseUnits(initValueAse, 18).toString() : '0';
-      const res = await window.asentum.callContract({
+      const res = await provider.callContract({
         to: toAse1(deployedContract),
         method: initMethod.trim() || 'init',
         args: parsedArgs,

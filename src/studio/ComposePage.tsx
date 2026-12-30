@@ -203,6 +203,8 @@ export function ComposePage() {
     addTrackedStrategy,
     recordActivity,
     updateActivityStatus,
+    canSign,
+    provider,
     refreshBalance,
     setWalletModalOpen,
   } = useWallet();
@@ -462,9 +464,9 @@ export function ComposePage() {
       setWalletModalOpen(true);
       return;
     }
-    if (mode !== 'extension' || !window.asentum) {
+    if (!canSign || !provider) {
       setDeployError(
-        'Watch mode is read-only. Connect the Asentum Wallet browser extension to deploy a strategy.',
+        'Watch mode is read-only. Connect Quantrix or Telegram Wallet to deploy a strategy.',
       );
       return;
     }
@@ -501,7 +503,7 @@ export function ComposePage() {
       setDeployStage('deploying');
       setDeployMessage('Approval 1: Deploy isolated strategy contract from your wallet…');
 
-      const deployRes = await window.asentum.deployContract({ source: plan.sourceCode });
+      const deployRes = await provider.deployContract({ source: plan.sourceCode });
       setTxHashes([{ label: 'Contract Deployment', hash: deployRes.txHash }]);
       recordActivity({
         hash: deployRes.txHash,
@@ -530,7 +532,7 @@ export function ComposePage() {
       // Step 2: Initialize & attach ASE capital + Cron escrow
       setDeployStage('initializing');
       setDeployMessage('Approval 2: Initialize rules, trading capital, and Cron gas escrow…');
-      const initRes = await window.asentum.callContract({
+      const initRes = await provider.callContract({
         to: contractAddr,
         method: 'init',
         args: plan.initArgs,
@@ -563,7 +565,7 @@ export function ComposePage() {
         setDeployMessage(
           `Approval 3: Transfer ${formatTokenUnits(plan.tokenFundingWei, selectedPool.decimals, 4)} ${selectedPool.symbol} to strategy contract…`,
         );
-        const fundRes = await window.asentum.callContract({
+        const fundRes = await provider.callContract({
           to: selectedPool.tokenAddress,
           method: 'transfer',
           args: [contractAddr, plan.tokenFundingWei.toString()],
@@ -595,7 +597,7 @@ export function ComposePage() {
         try {
           setDeployStage('registering');
           setDeployMessage('Registering strategy on Strata Hub (optional)…');
-          const regRes = await window.asentum.callContract({
+          const regRes = await provider.callContract({
             to: STRATA_HUB,
             method: 'registerStrategy',
             args: [contractAddr, strategy.id, selectedPool.id],
