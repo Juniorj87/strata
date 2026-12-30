@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   ChevronDown,
   Eye,
+  LogOut,
   Menu,
   Moon,
   Sparkles,
@@ -77,7 +78,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const tabClass = ({ isActive }: { isActive: boolean }) =>
-    `px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+    `px-2 lg:px-2.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
       isActive
         ? 'bg-[#111214] text-[#F7F5F0] dark:bg-[#F2EFE9] dark:text-[#111210]'
         : 'text-[#57585C] hover:text-[#111214] dark:text-neutral-400 dark:hover:text-[#F2EFE9]'
@@ -87,8 +88,8 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#F7F5F0] text-[#111214] dark:bg-[#111210] dark:text-[#F2EFE9] flex flex-col">
       {/* Unified Studio Top Ribbon (No Sidebar) */}
       <header className="sticky top-0 z-40 border-b border-black/10 bg-[#F7F5F0]/95 backdrop-blur-sm dark:border-white/10 dark:bg-[#111210]/95">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-6 px-4 sm:px-6">
-          <div className="flex items-center gap-6 shrink-0">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
+          <div className="flex items-center gap-3 lg:gap-5 min-w-0">
             {isAppSubdomain() ? (
               <a
                 href={MAIN_SITE_URL}
@@ -144,7 +145,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {heads && (
-              <span className="hidden xl:inline-block font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums whitespace-nowrap">
+              <span className="hidden 2xl:inline-block font-mono text-xs text-[#57585C] dark:text-neutral-400 tabular-nums whitespace-nowrap">
                 Block {heads.tip.toLocaleString()}
               </span>
             )}
@@ -208,9 +209,12 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={disconnect}
-                  className="hidden sm:inline-block shrink-0 whitespace-nowrap border border-black/15 px-2.5 py-1.5 text-xs font-medium text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
+                  title="Disconnect wallet"
+                  aria-label="Disconnect wallet"
+                  className="hidden sm:inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap border border-black/15 p-1.5 2xl:px-2.5 2xl:py-1.5 text-xs font-medium text-[#57585C] hover:text-[#111214] dark:border-white/15 dark:text-neutral-400 dark:hover:text-[#F2EFE9]"
                 >
-                  Disconnect
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden 2xl:inline">Disconnect</span>
                 </button>
               </div>
             )}
