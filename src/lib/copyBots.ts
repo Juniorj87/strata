@@ -244,44 +244,22 @@ export function getCachedCopyBots(): CopyBotRow[] {
   return [];
 }
 
-export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> {
+export async function loadCopyBots(
+  forceRefresh = false,
+  onProgress?: (rows: CopyBotRow[]) => void,
+): Promise<CopyBotRow[]> {
   if (!cachedCopyBots) cachedCopyBots = readStoredCopyBots();
   if (!forceRefresh && cachedCopyBots && Date.now() - cachedCopyBots.at < COPY_BOTS_CACHE_TTL_MS) {
     return cachedCopyBots.value;
   }
   if (!forceRefresh && copyBotsInFlight) return copyBotsInFlight;
 
-  const work = (async () => {
-    const [candidates, pools] = await Promise.all([
-      fetchHubStrategyCandidates(),
-      fetchLivePools().catch(() => [] as MarketPool[]),
-    ]);
-
-    // Newest deployments are most useful to copy.
-    const entries = Array.from(candidates.entries()).slice(0, 36);
-
-    const poolByKey = new Map<string, MarketPool>();
-    const poolByToken = new Map<string, MarketPool>();
-    for (const p of pools) {
-      poolByKey.set(`${p.venue}:${p.id}`, p);
-      const t = toHexAddress(p.tokenAddress);
-      if (t && !poolByToken.has(t)) poolByToken.set(t, p);
-    }
-
-    const snapshots: OnChainStrategySnapshot[] = [];
-    for (let i = 0; i < entries.length; i += 18) {
-      const batch = entries.slice(i, i + 18);
-      const results = await Promise.allSettled(
-        batch.map(([addr]) =>
-          inspectOnChainStrategy(addr, { includeEvents: true, includeSource: false }),
-        ),
-      );
-      for (const res of results) {
-        if (res.status === 'fulfilled') snapshots.push(res.value);
-      }
-    }
-
-    const rows: CopyBotRow[] = [];
+  const toRows = (
+    snapshots: OnChainStrategySnapshot[],
+    poolByKey: Map<string, MarketPool>,
+    poolByToken: Map<string, MarketPool>,
+  ): CopyBotRow[] => {
+    const out: CopyBotRow[] = [];
     for (const snap of snapshots) {
       const template = snap.template as StrategyTemplateId;
       if (!COPYABLE_TEMPLATES.includes(template)) continue;
@@ -306,7 +284,7 @@ export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> 
       const escrowWei = snap.cronJob?.escrow || '';
       const gasEscrowAse = escrowWei ? formatUnitsExact(escrowWei, 18) : def.defaultEscrowAse;
 
-      rows.push({
+      out.push({
         address: snap.address,
         owner: snap.owner,
         template,
@@ -324,8 +302,45 @@ export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> 
         running: !snap.stopped && snap.status !== 'completed' && snap.status !== 'failed',
       });
     }
+    out.sort((a, b) => b.pnlPct - a.pnlPct || b.pnlAse - a.pnlAse);
+    return out;
+  };
 
-    rows.sort((a, b) => b.pnlPct - a.pnlPct || b.pnlAse - a.pnlAse);
+  const work = (async () => {
+    const [candidates, pools] = await Promise.all([
+      fetchHubStrategyCandidates(),
+      fetchLivePools().catch(() => [] as MarketPool[]),
+    ]);
+
+    // Newest deployments are most useful to copy.
+    const entries = Array.from(candidates.entries()).slice(0, 36);
+
+    const poolByKey = new Map<string, MarketPool>();
+    const poolByToken = new Map<string, MarketPool>();
+    for (const p of pools) {
+      poolByKey.set(`${p.venue}:${p.id}`, p);
+      const t = toHexAddress(p.tokenAddress);
+      if (t && !poolByToken.has(t)) poolByToken.set(t, p);
+    }
+
+    const snapshots: OnChainStrategySnapshot[] = [];
+    for (let i = 0; i < entries.length; i += 12) {
+      const batch = entries.slice(i, i + 12);
+      const results = await Promise.allSettled(
+        batch.map(([addr]) =>
+          inspectOnChainStrategy(addr, { includeEvents: true, includeSource: false }),
+        ),
+      );
+      for (const res of results) {
+        if (res.status === 'fulfilled') snapshots.push(res.value);
+      }
+      if (onProgress && i + 12 < entries.length) {
+        const partial = toRows(snapshots, poolByKey, poolByToken);
+        if (partial.length > 0) onProgress(partial);
+      }
+    }
+
+    const rows = toRows(snapshots, poolByKey, poolByToken);
     cachedCopyBots = { at: Date.now(), value: rows };
     writeStoredCopyBots(rows);
     return rows;

@@ -20,7 +20,9 @@ export function CopyBotsPage() {
     setLoading(true);
     setError('');
     try {
-      const list = await loadCopyBots(force);
+      const list = await loadCopyBots(force, (partial) => {
+        setRows(partial);
+      });
       setRows(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load profitable strategies.');
