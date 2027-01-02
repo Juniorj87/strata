@@ -96,8 +96,8 @@ export async function readOwnerLimitOrders(owner: string): Promise<LimitOrder[]>
   if (!ownerHex) return [];
   const ids = await readOwnerOrderIds(ownerHex);
   const orders: LimitOrder[] = [];
-  for (let i = 0; i < ids.length; i += 6) {
-    const batch = await Promise.all(ids.slice(i, i + 6).map((id) => readOrder(id)));
+  for (let i = 0; i < ids.length; i += 20) {
+    const batch = await Promise.all(ids.slice(i, i + 20).map((id) => readOrder(id)));
     for (const order of batch) if (order) orders.push(order);
   }
   return orders.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
@@ -121,8 +121,8 @@ export async function readPoolLimitOrders(
   const wantedPool = String(poolId);
   const token = tokenAddress.toLowerCase();
   const matched: LimitOrder[] = [];
-  for (let i = 0; i < ids.length; i += 6) {
-    const batch = await Promise.all(ids.slice(i, i + 6).map((id) => readOrder(id)));
+  for (let i = 0; i < ids.length; i += 20) {
+    const batch = await Promise.all(ids.slice(i, i + 20).map((id) => readOrder(id)));
     for (const order of batch) {
       if (!order || order.status !== 'open') continue;
       if (String(order.poolId) !== wantedPool) continue;

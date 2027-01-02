@@ -88,7 +88,8 @@ function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; gros
 
 let cachedLeaderboard: { key: string; at: number; value: LeaderboardSnapshot } | null = null;
 const leaderboardInFlight = new Map<string, Promise<LeaderboardSnapshot>>();
-const LEADERBOARD_CACHE_TTL_MS = 45_000;
+const LEADERBOARD_CACHE_TTL_MS = 120_000;
+let cachedHubDeployBlock: number | null = null;
 
 export async function loadLeaderboard(
   extraAddresses: string[] = [],
@@ -111,13 +112,18 @@ export async function loadLeaderboard(
 
   const [heads, recent] = await Promise.all([
     fetchHeads(),
-    fetchRecentContracts(400, 0).catch(() => []),
+    cachedHubDeployBlock !== null
+      ? Promise.resolve([])
+      : fetchRecentContracts(400, 0).catch(() => []),
   ]);
-  let fromBlock = Math.max(0, heads.finalized - 250_000);
-  const hubHex = toHexAddress(STRATA_HUB);
-  const hub = recent.find((c) => toHexAddress(c.address) === hubHex);
-  if (hub && Number.isFinite(hub.deployBlock)) {
-    fromBlock = Number(hub.deployBlock);
+  let fromBlock = cachedHubDeployBlock ?? Math.max(0, heads.finalized - 250_000);
+  if (cachedHubDeployBlock === null) {
+    const hubHex = toHexAddress(STRATA_HUB);
+    const hub = recent.find((c) => toHexAddress(c.address) === hubHex);
+    if (hub && Number.isFinite(hub.deployBlock)) {
+      cachedHubDeployBlock = Number(hub.deployBlock);
+      fromBlock = cachedHubDeployBlock;
+    }
   }
 
   const candidates = new Map<string, { owner: string; template: string; poolId: string }>();
@@ -171,8 +177,8 @@ export async function loadLeaderboard(
   const entries = Array.from(candidates.entries()).slice(0, 48);
   const snapshots: { addr: string; meta: { owner: string; template: string; poolId: string }; snap: OnChainStrategySnapshot }[] = [];
 
-  for (let i = 0; i < entries.length; i += 12) {
-    const batch = entries.slice(i, i + 12);
+  for (let i = 0; i < entries.length; i += 24) {
+    const batch = entries.slice(i, i + 24);
     const results = await Promise.allSettled(
       batch.map(([addr]) => inspectOnChainStrategy(addr, { includeEvents: false, includeSource: true })),
     );

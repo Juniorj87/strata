@@ -10,8 +10,8 @@ import { fetchTokenBalance, toHexAddress } from './asentum';
  * limit-order pages does not re-query the same token over and over.
  */
 
-const CACHE_TTL_MS = 30_000;
-const BATCH_SIZE = 12;
+const CACHE_TTL_MS = 120_000;
+const BATCH_SIZE = 24;
 
 export type TokenBalances = Map<string, bigint>;
 
@@ -85,10 +85,16 @@ export function useWalletTokenBalances(
       setBalances(seeded);
     }
 
+    // Query tokens with known cached balances first so user holdings appear immediately.
+    const ordered = [
+      ...tokens.filter((t) => seeded.has(t)),
+      ...tokens.filter((t) => !seeded.has(t)),
+    ];
+
     (async () => {
       const next: TokenBalances = new Map(seeded);
-      for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
-        const batch = tokens.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < ordered.length; i += BATCH_SIZE) {
+        const batch = ordered.slice(i, i + BATCH_SIZE);
         const results = await Promise.all(
           batch.map((token) => fetchBalanceDeduped(token, ownerAddress)),
         );

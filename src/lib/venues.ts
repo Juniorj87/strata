@@ -450,14 +450,22 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
       }
     };
 
-    const fetchTopTradedIndexedPools = async (
-      directory: Map<string, { symbol: string; name: string; decimals: number }>,
-    ): Promise<MarketPool[]> => {
+    const fetchRawTopTradedPools = async (): Promise<AsePadPoolRecord[]> => {
       try {
         const res = await fetchWithTimeout(`${ASEPAD_FETCH_URL}/api/pools?sort=vol24&limit=80`);
         if (!res.ok) return [];
         const data = await res.json();
-        const rawList: AsePadPoolRecord[] = Array.isArray(data?.pools) ? data.pools : [];
+        return Array.isArray(data?.pools) ? data.pools : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const parseTopTradedIndexedPools = (
+      rawList: AsePadPoolRecord[],
+      directory: Map<string, { symbol: string; name: string; decimals: number }>,
+    ): MarketPool[] => {
+      try {
         const nativeLower = NATIVE_TOKEN.toLowerCase();
 
         const parsed: MarketPool[] = [];
@@ -547,10 +555,11 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
       }
     };
 
-    // Fetch directory and Auras indexed pairs in parallel immediately.
-    const [directory, aurasPairs] = await Promise.all([
+    // Fetch directory, Auras indexed pairs, and top AsePad pools all in parallel.
+    const [directory, aurasPairs, rawTopTradedPools] = await Promise.all([
       fetchAsePadTokenDirectory(),
       fetchAurasIndexedPairs(),
+      fetchRawTopTradedPools(),
     ]);
 
     const buildAurasIndexedPools = (
@@ -671,10 +680,10 @@ function refreshLivePoolsInternal(): Promise<MarketPool[]> {
       return result;
     };
 
-    const [aurasPools, seedAsedexPools, indexedTopPools] = await Promise.all([
+    const indexedTopPools = parseTopTradedIndexedPools(rawTopTradedPools, directory);
+    const [aurasPools, seedAsedexPools] = await Promise.all([
       loadPoolsInChunks('auras', aurasIds),
       Promise.all(asedexSeedIds.map((id) => loadPoolOnChain('asedex', id, directory))),
-      fetchTopTradedIndexedPools(directory),
     ]);
 
     const aurasVolumes = fetchAurasIndexedVolumes(aurasPairs);

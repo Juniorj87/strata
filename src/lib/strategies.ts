@@ -988,7 +988,7 @@ export interface OnChainStrategySnapshot {
 }
 
 const INSPECT_TIMEOUT_MS = 4500;
-const SNAPSHOT_CACHE_TTL_MS = 15_000;
+const SNAPSHOT_CACHE_TTL_MS = 60_000;
 
 const snapshotCache = new Map<string, { at: number; value: OnChainStrategySnapshot }>();
 
