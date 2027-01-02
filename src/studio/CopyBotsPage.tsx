@@ -5,13 +5,14 @@ import {
   buildCopyBotLink,
   CopyBotRow,
   formatCopyBotPnlAse,
+  getCachedCopyBots,
   loadCopyBots,
 } from '../lib/copyBots';
 import { shortAddress } from '../lib/asentum';
 
 export function CopyBotsPage() {
-  const [rows, setRows] = useState<CopyBotRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<CopyBotRow[]>(() => getCachedCopyBots());
+  const [loading, setLoading] = useState(() => getCachedCopyBots().length === 0);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
 

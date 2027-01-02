@@ -208,9 +208,44 @@ async function fetchHubStrategyCandidates(): Promise<Map<string, { owner: string
 
 let cachedCopyBots: { at: number; value: CopyBotRow[] } | null = null;
 let copyBotsInFlight: Promise<CopyBotRow[]> | null = null;
-const COPY_BOTS_CACHE_TTL_MS = 45_000;
+const COPY_BOTS_CACHE_TTL_MS = 180_000;
+const COPY_BOTS_STORAGE_KEY = 'strata.copyBots.v1';
+
+function readStoredCopyBots(): { at: number; value: CopyBotRow[] } | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(COPY_BOTS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: number; value?: CopyBotRow[] };
+    if (!parsed || typeof parsed.at !== 'number' || !Array.isArray(parsed.value)) return null;
+    return { at: parsed.at, value: parsed.value };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCopyBots(value: CopyBotRow[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(COPY_BOTS_STORAGE_KEY, JSON.stringify({ at: Date.now(), value }));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/** Synchronously returns cached Copy Bots (memory or localStorage) for instant paint. */
+export function getCachedCopyBots(): CopyBotRow[] {
+  if (cachedCopyBots?.value) return cachedCopyBots.value;
+  const stored = readStoredCopyBots();
+  if (stored) {
+    cachedCopyBots = stored;
+    return stored.value;
+  }
+  return [];
+}
 
 export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> {
+  if (!cachedCopyBots) cachedCopyBots = readStoredCopyBots();
   if (!forceRefresh && cachedCopyBots && Date.now() - cachedCopyBots.at < COPY_BOTS_CACHE_TTL_MS) {
     return cachedCopyBots.value;
   }
@@ -234,11 +269,11 @@ export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> 
     }
 
     const snapshots: OnChainStrategySnapshot[] = [];
-    for (let i = 0; i < entries.length; i += 8) {
-      const batch = entries.slice(i, i + 8);
+    for (let i = 0; i < entries.length; i += 18) {
+      const batch = entries.slice(i, i + 18);
       const results = await Promise.allSettled(
         batch.map(([addr]) =>
-          inspectOnChainStrategy(addr, { includeEvents: true, includeSource: true }),
+          inspectOnChainStrategy(addr, { includeEvents: true, includeSource: false }),
         ),
       );
       for (const res of results) {
@@ -292,6 +327,7 @@ export async function loadCopyBots(forceRefresh = false): Promise<CopyBotRow[]> 
 
     rows.sort((a, b) => b.pnlPct - a.pnlPct || b.pnlAse - a.pnlAse);
     cachedCopyBots = { at: Date.now(), value: rows };
+    writeStoredCopyBots(rows);
     return rows;
   })().finally(() => {
     copyBotsInFlight = null;

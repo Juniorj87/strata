@@ -88,13 +88,94 @@ function parseFillGrossAse(snap: OnChainStrategySnapshot): { fills: number; gros
 
 let cachedLeaderboard: { key: string; at: number; value: LeaderboardSnapshot } | null = null;
 const leaderboardInFlight = new Map<string, Promise<LeaderboardSnapshot>>();
-const LEADERBOARD_CACHE_TTL_MS = 120_000;
+const LEADERBOARD_CACHE_TTL_MS = 180_000;
+const LEADERBOARD_STORAGE_KEY = 'strata.leaderboard.v1';
 let cachedHubDeployBlock: number | null = null;
+
+function serializeLeaderboard(snap: LeaderboardSnapshot): string {
+  return JSON.stringify({
+    ...snap,
+    wallets: snap.wallets.map((w) => ({
+      ...w,
+      escrowWei: w.escrowWei.toString(),
+      grossAseWei: w.grossAseWei.toString(),
+    })),
+    strategies: snap.strategies.map((s) => ({
+      ...s,
+      escrowWei: s.escrowWei.toString(),
+      grossAseWei: s.grossAseWei.toString(),
+    })),
+  });
+}
+
+function deserializeLeaderboard(raw: string): LeaderboardSnapshot | null {
+  try {
+    const parsed = JSON.parse(raw) as LeaderboardSnapshot & {
+      wallets?: Array<LeaderboardWalletRow & { escrowWei: string; grossAseWei: string }>;
+      strategies?: Array<LeaderboardStrategyRow & { escrowWei: string; grossAseWei: string }>;
+    };
+    if (!parsed || !Array.isArray(parsed.wallets) || !Array.isArray(parsed.strategies)) return null;
+    return {
+      ...parsed,
+      wallets: parsed.wallets.map((w) => ({
+        ...w,
+        escrowWei: safeBig(w.escrowWei),
+        grossAseWei: safeBig(w.grossAseWei),
+      })),
+      strategies: parsed.strategies.map((s) => ({
+        ...s,
+        escrowWei: safeBig(s.escrowWei),
+        grossAseWei: safeBig(s.grossAseWei),
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readStoredLeaderboard(): { key: string; at: number; value: LeaderboardSnapshot } | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LEADERBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { key?: string; at?: number; payload?: string };
+    if (!parsed || typeof parsed.at !== 'number' || typeof parsed.payload !== 'string') return null;
+    const value = deserializeLeaderboard(parsed.payload);
+    if (!value) return null;
+    return { key: parsed.key ?? '', at: parsed.at, value };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLeaderboard(key: string, value: LeaderboardSnapshot): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      LEADERBOARD_STORAGE_KEY,
+      JSON.stringify({ key, at: Date.now(), payload: serializeLeaderboard(value) }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/** Synchronously returns cached leaderboard (memory or localStorage) for instant paint. */
+export function getCachedLeaderboard(): LeaderboardSnapshot | null {
+  if (cachedLeaderboard?.value) return cachedLeaderboard.value;
+  const stored = readStoredLeaderboard();
+  if (stored) {
+    cachedLeaderboard = stored;
+    return stored.value;
+  }
+  return null;
+}
 
 export async function loadLeaderboard(
   extraAddresses: string[] = [],
   forceRefresh = false,
 ): Promise<LeaderboardSnapshot> {
+  if (!cachedLeaderboard) cachedLeaderboard = readStoredLeaderboard();
   const cacheKey = extraAddresses.map((a) => toHexAddress(a)).filter(Boolean).sort().join(',');
   if (
     !forceRefresh &&
@@ -260,6 +341,7 @@ export async function loadLeaderboard(
     loadedAt: Date.now(),
   };
   cachedLeaderboard = { key: cacheKey, at: Date.now(), value: snapshot };
+  writeStoredLeaderboard(cacheKey, snapshot);
   return snapshot;
   })().finally(() => {
     leaderboardInFlight.delete(cacheKey);

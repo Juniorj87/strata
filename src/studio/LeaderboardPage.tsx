@@ -3,14 +3,14 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ExternalLink, RefreshCw, ShieldCheck, Trophy } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import { explorerAddressUrl, formatAseAmount, shortAddress, toHexAddress } from '../lib/asentum';
-import { LeaderboardSnapshot, loadLeaderboard } from '../lib/leaderboard';
+import { getCachedLeaderboard, LeaderboardSnapshot, loadLeaderboard } from '../lib/leaderboard';
 
 type SortKey = 'points' | 'running' | 'fills' | 'gross' | 'escrow';
 
 export function LeaderboardPage() {
   const { address, strategies } = useWallet();
-  const [data, setData] = useState<LeaderboardSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<LeaderboardSnapshot | null>(() => getCachedLeaderboard());
+  const [loading, setLoading] = useState(() => !getCachedLeaderboard());
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'wallets' | 'bots'>('wallets');
   const [sortKey, setSortKey] = useState<SortKey>('points');

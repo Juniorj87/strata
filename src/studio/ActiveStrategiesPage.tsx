@@ -67,11 +67,34 @@ const FILTERS: { id: 'all' | OnChainStrategyState; label: string }[] = [
   { id: 'failed', label: 'Failed' },
 ];
 
+const ACTIVE_SNAPS_STORAGE_PREFIX = 'strata.activeSnaps.v1:';
+
+function readStoredSnapshots(owner: string | null): OnChainStrategySnapshot[] {
+  try {
+    if (!owner || typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(ACTIVE_SNAPS_STORAGE_PREFIX + owner.toLowerCase());
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OnChainStrategySnapshot[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredSnapshots(owner: string | null, snaps: OnChainStrategySnapshot[]): void {
+  try {
+    if (!owner || typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ACTIVE_SNAPS_STORAGE_PREFIX + owner.toLowerCase(), JSON.stringify(snaps));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function ActiveStrategiesPage() {
   const { address, balanceWei, strategies, addTrackedStrategy, removeTrackedStrategy, setWalletModalOpen } =
     useWallet();
   const [filter, setFilter] = useState<'all' | OnChainStrategyState>('all');
-  const [snapshots, setSnapshots] = useState<OnChainStrategySnapshot[]>([]);
+  const [snapshots, setSnapshots] = useState<OnChainStrategySnapshot[]>(() => readStoredSnapshots(address));
   const [pools, setPools] = useState<MarketPool[]>([]);
   const [walletTokens, setWalletTokens] = useState<
     { symbol: string; tokenAddress: string; balanceWei: bigint; decimals: number; valueAse: number }[]
@@ -79,6 +102,11 @@ export function ActiveStrategiesPage() {
   const [loading, setLoading] = useState(false);
   const [trackAddr, setTrackAddr] = useState('');
   const [trackError, setTrackError] = useState('');
+
+  useEffect(() => {
+    const cached = readStoredSnapshots(address);
+    if (cached.length > 0) setSnapshots(cached);
+  }, [address]);
 
   const refreshAll = async () => {
     setLoading(true);
@@ -96,9 +124,14 @@ export function ActiveStrategiesPage() {
       const loaded = results
         .filter((r): r is PromiseFulfilledResult<OnChainStrategySnapshot> => r.status === 'fulfilled')
         .map((r) => r.value);
+      // Paint strategy cards immediately before fetching Fill events or pools.
+      setSnapshots(loaded);
+      writeStoredSnapshots(address, loaded);
+      setLoading(false);
+
       const enriched = await Promise.all(loaded.map((s) => attachFillEvents(s)));
       setSnapshots(enriched);
-      setLoading(false);
+      writeStoredSnapshots(address, enriched);
 
       const poolList = await poolsPromise;
       setPools(poolList);
